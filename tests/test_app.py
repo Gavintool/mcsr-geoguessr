@@ -874,6 +874,8 @@ def test_map_script_sets_view_before_accessing_pin_icons(spoilers):
     assert script.data.index(b"map.fitBounds(") < icon_access
     assert script.data.index(b"map.setView(") < icon_access
     assert b"scrollWheelZoom: true" in script.data
+    assert b"basemaps.cartocdn.com" not in script.data
+    assert b"World_Street_Map" in script.data
     assert b'window.open(pin.maps, "_blank", "noopener,noreferrer")' in script.data
     assert b"Inspect round" in script.data
 
