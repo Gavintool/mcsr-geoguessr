@@ -6,6 +6,8 @@ from urllib.parse import urlsplit
 import requests
 
 BASE = "https://www.geoguessr.com"
+DEFAULT_MAP_ID = "65c86935d327035509fd616f"
+HOSTS = {"geoguessr.com", "www.geoguessr.com"}
 TOKEN = re.compile(r"[A-Za-z0-9_-]{1,128}")
 HIGH_LIMIT = 9999
 PAGE_SIZE = 26
@@ -30,16 +32,46 @@ class Ranking:
     placement: int
 
 
-def parse_challenge(value: str) -> Challenge:
-    error = ValueError("Enter a GeoGuessr HTTPS challenge or results URL.")
+def geoguessr_path(value, error):
     try:
         url = urlsplit(value.strip())
     except ValueError:
         raise error from None
-    match = re.fullmatch(r"/(challenge|results)/(" + TOKEN.pattern + r")/?", url.path)
-    if url.scheme != "https" or url.netloc.lower() not in {
-        "geoguessr.com", "www.geoguessr.com"
-    } or not match or any(ord(char) < 32 for char in value):
+    if url.scheme != "https" or url.netloc.lower() not in HOSTS or any(
+        ord(char) < 32 or ord(char) == 127 for char in value
+    ):
+        raise error
+    return url.path
+
+
+def parse_profile(value: str) -> str:
+    error = ValueError("Enter a GeoGuessr user ID or HTTPS profile URL.")
+    if re.fullmatch(r"[A-Za-z0-9_-]{1,255}", value.strip()) and not any(
+        ord(char) < 32 for char in value
+    ):
+        return value.strip()
+    path = geoguessr_path(value, error)
+    match = re.fullmatch(r"/user/([A-Za-z0-9_-]{1,255})(?:/.*)?", path)
+    if not match:
+        raise error
+    return match[1]
+
+
+def parse_map_id(value: str) -> str:
+    error = ValueError("Enter a GeoGuessr map ID or HTTPS map URL.")
+    if re.fullmatch(r"[a-fA-F0-9]{24}", value.strip()):
+        return value.strip().lower()
+    match = re.fullmatch(r"/maps/([a-fA-F0-9]{24})/?", geoguessr_path(value, error))
+    if not match:
+        raise error
+    return match[1].lower()
+
+
+def parse_challenge(value: str) -> Challenge:
+    error = ValueError("Enter a GeoGuessr HTTPS challenge or results URL.")
+    path = geoguessr_path(value, error)
+    match = re.fullmatch(r"/(challenge|results)/(" + TOKEN.pattern + r")/?", path)
+    if not match:
         raise error
     kind, token = match.groups()
     return Challenge(f"{BASE}/{kind}/{token}", token)
@@ -109,7 +141,7 @@ class GeoGuessr:
         self.timeout_play = timeout_play
         self.http = http
 
-    def fetch(self, challenge: Challenge) -> list[Ranking]:
+    def _client(self):
         if not self.cookie:
             raise ImportError("The GeoGuessr cookie is not configured.")
         if re.search(r"[\s;,\x00-\x1f\x7f]", self.cookie):
@@ -119,7 +151,7 @@ class GeoGuessr:
         def call(method, path, *, game_submission=False, **kwargs):
             remaining = deadline - monotonic()
             if remaining <= 0:
-                raise ImportError("GeoGuessr import reached its time limit.")
+                raise ImportError("The GeoGuessr request reached its time limit.")
             try:
                 response = (self.http or requests).request(
                     method, f"{BASE}/api/v3{path}",
@@ -137,6 +169,18 @@ class GeoGuessr:
             except (requests.RequestException, ValueError, UnicodeError):
                 raise ImportError("GeoGuessr could not be reached or returned invalid JSON.") from None
 
+        return call
+
+    def create(self, settings):
+        call = self._client()
+        payload = call("POST", "/challenges", json=settings)
+        token = payload.get("token") if isinstance(payload, dict) else None
+        if not isinstance(token, str) or not TOKEN.fullmatch(token):
+            raise ImportError("GeoGuessr returned an invalid challenge token.")
+        return Challenge(f"{BASE}/challenge/{token}", token)
+
+    def fetch(self, challenge: Challenge) -> list[Ranking]:
+        call = self._client()
         items = self._highscores(call, challenge.token)
         if not items and self.timeout_play:
             self._play(call, challenge.token)

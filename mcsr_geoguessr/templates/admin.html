@@ -3,10 +3,13 @@
 {% block page_class %}organizer{% endblock %}
 {% block heading %}<h1>Organizer</h1>{% endblock %}
 {% macro form_token() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% macro review_button(user, action, label) %}
+  <form class="inline" method="post" action="{{ url_for('review_access', user_id=user.id, action=action) }}">
+    {{ form_token() }}
+    <button type="submit" aria-label="{{ label }} for {{ user.email }}">{{ label }}</button>
+  </form>
+{% endmacro %}
 {% block content %}
-  {% for message in get_flashed_messages() %}
-    <p class="flash" role="status">{{ message }}</p>
-  {% endfor %}
   {% if not configured %}
     <p class="note">The admin key is not configured.</p>
   {% elif not logged_in %}
@@ -21,6 +24,70 @@
   {% else %}
     <section>
       <h2>Today’s challenge</h2>
+      {% if entry and entry.challenge_url %}
+        <p class="challenge-url"><a href="{{ entry.challenge_url }}">{{ entry.challenge_url }}</a></p>
+      {% else %}
+        <p class="note">No challenge saved for today.</p>
+      {% endif %}
+      {% if not cookie_configured %}<p class="note">The GeoGuessr cookie is not configured.</p>{% endif %}
+      <div class="form-actions">
+        {% if not entry or not entry.challenge_token %}
+          <form method="post" action="{{ url_for('manage_daily', action='create') }}">
+            {{ form_token() }}
+            <button type="submit">Create today’s challenge</button>
+          </form>
+        {% else %}
+          <form method="post" action="{{ url_for('manage_daily', action='refresh') }}">
+            {{ form_token() }}
+            <button type="submit">Refresh rankings</button>
+          </form>
+        {% endif %}
+      </div>
+    </section>
+
+    <section>
+      <h2>Pending access requests</h2>
+      <ul class="requests">
+        {% for user, team in users if user.status == "pending" %}
+          <li>
+            <div>{{ user.email }}<br><span class="note">{{ user.geoguessr_user_id }}</span></div>
+            <div class="form-actions">
+              {{ review_button(user, 'grant', 'Grant') }}
+              {{ review_button(user, 'deny', 'Deny') }}
+            </div>
+          </li>
+        {% else %}
+          <li class="empty">No pending requests.</li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    <section>
+      <h2>Accounts</h2>
+      <table>
+        <thead><tr><th scope="col">Email / GeoGuessr ID</th><th scope="col">Access</th><th scope="col">Team</th><th scope="col">Review</th></tr></thead>
+        <tbody>
+          {% for user, team in users %}
+            <tr>
+              <td>{{ user.email }}<br><span class="note">{{ user.geoguessr_user_id }}</span></td>
+              <td>{{ user.status | capitalize }}</td>
+              <td>{{ team or 'Unassigned' }}</td>
+              <td>
+                {% if user.status == "denied" or (user.status == "approved" and not team) %}
+                  {{ review_button(user, 'grant', 'Grant') }}
+                {% endif %}
+                {% if user.status == "approved" %}{{ review_button(user, 'deny', 'Deny') }}{% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="4" class="empty">No accounts yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Save a challenge by date</h2>
       <form method="post" action="{{ url_for('challenge') }}">
         {{ form_token() }}
         <div class="row">
@@ -70,12 +137,20 @@
               </td>
             </tr>
           {% else %}
-            <tr><td colspan="2" class="empty">No players imported yet.</td></tr>
+            <tr><td colspan="2" class="empty">No players yet.</td></tr>
           {% endfor %}
         </tbody>
       </table>
     </section>
   {% endif %}
 
-  <footer><a href="{{ url_for('public') }}">Today</a></footer>
+{% endblock %}
+{% block footer %}
+  <a href="{{ url_for('public') }}">Today</a>
+  {% if organizer %}
+    <form class="inline" method="post" action="{{ url_for('logout') }}">
+      {{ form_token() }}
+      <button class="text-button" type="submit">Log out</button>
+    </form>
+  {% endif %}
 {% endblock %}

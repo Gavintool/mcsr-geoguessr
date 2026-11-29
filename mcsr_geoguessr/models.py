@@ -1,7 +1,7 @@
 from contextlib import contextmanager
 from datetime import date
 
-from sqlalchemy import Date, ForeignKey, String, Text, text
+from sqlalchemy import CheckConstraint, Date, ForeignKey, String, Text, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 
@@ -33,6 +33,19 @@ class Player(Base):
 
     user_id: Mapped[str] = mapped_column(String(255), primary_key=True)
     display_name: Mapped[str] = mapped_column(String(255))
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'approved', 'denied')", name="user_access_status"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    geoguessr_user_id: Mapped[str] = mapped_column(ForeignKey("players.user_id"), unique=True)
+    status: Mapped[str] = mapped_column(String(8), default="pending")
 
 
 class Membership(Base):

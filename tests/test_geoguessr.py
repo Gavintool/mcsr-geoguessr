@@ -140,3 +140,25 @@ def test_timeout_play_refetches_if_game_rejects_late_guess():
     )
     rows = GeoGuessr("fixture-cookie", timeout_play=True, http=http).fetch(CHALLENGE)
     assert [row.user_id for row in rows] == ["alice"]
+
+
+def test_profile_and_map_parsing():
+    from mcsr_geoguessr.geoguessr import DEFAULT_MAP_ID, parse_map_id, parse_profile
+
+    assert parse_profile("profile_id-42") == "profile_id-42"
+    assert parse_profile("https://www.geoguessr.com/user/profile_id-42") == "profile_id-42"
+    assert parse_profile("https://geoguessr.com/user/profile_id-42/stats?x=1") == "profile_id-42"
+    assert parse_map_id(DEFAULT_MAP_ID) == DEFAULT_MAP_ID
+    assert parse_map_id(f"https://www.geoguessr.com/maps/{DEFAULT_MAP_ID}?x=1") == DEFAULT_MAP_ID
+    for url in (
+        "https://geoguessr.com.example.org/user/profile",
+        "https://geoguessr.com@example.org/user/profile",
+        "https://example.org@geoguessr.com/user/profile",
+        "http://geoguessr.com/user/profile",
+        "https://geoguessr.com/user/",
+        "https://geoguessr.com/user/profile%2Fextra",
+    ):
+        with pytest.raises(ValueError):
+            parse_profile(url)
+    with pytest.raises(ValueError):
+        parse_map_id(f"https://example.org/maps/{DEFAULT_MAP_ID}")
