@@ -1,5 +1,6 @@
 {% extends "board_base.html" %}
 {% from "standings.html" import teams_table, daily_table, player_name, score_link with context %}
+{% block page_class %}board{% endblock %}
 {% block title %}Leaderboards · {{ label }}{% endblock %}
 {% block heading %}
   <h1>Leaderboards</h1>

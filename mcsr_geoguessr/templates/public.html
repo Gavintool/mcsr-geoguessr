@@ -88,6 +88,18 @@
     {% endif %}
   </section>
 
+  {% if teams %}
+    <p class="standings-lead">
+      <span class="standings-score">{{ "{:,}".format(teams[0][1]) }}</span>
+      <span class="standings-who">{{ teams[0][0] }}
+        {% if teams|length > 1 and teams[0][1] == teams[1][1] %}
+          <span>tied with {{ teams[1][0] }}</span>
+        {% elif teams|length > 1 %}
+          <span>ahead of {{ teams[1][0] }} by {{ "{:,}".format(teams[0][1] - teams[1][1]) }}</span>
+        {% endif %}
+      </span>
+    </p>
+  {% endif %}
   {{ teams_table("Teams", limit=10) }}
   {{ daily_table("Rankings", limit=10) }}
 {% endblock %}

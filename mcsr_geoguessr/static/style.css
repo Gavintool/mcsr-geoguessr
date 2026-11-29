@@ -367,7 +367,7 @@ input.verification-code {
 }
 #round-map .leaflet-control-attribution a { color: var(--link); }
 .breakdown { margin-top: 1.25rem; }
-.breakdown h3 { margin: 0; font-size: 1.15rem; font-weight: 600; }
+.breakdown h3 { margin: 0; font-family: "Source Serif 4", "Iowan Old Style", Palatino, serif; font-size: 1.15rem; font-weight: 400; }
 .breakdown p { margin: 0.35rem 0 0.75rem; }
 summary { cursor: pointer; }
 .contributions { margin: 0.4rem 0; padding: 0; list-style: none; font-size: 0.92rem; }
