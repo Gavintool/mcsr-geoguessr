@@ -37,6 +37,7 @@ a:hover { color: var(--accent); }
   margin: 0 auto;
   padding: clamp(2.25rem, 6vw, 3.75rem) clamp(1.35rem, 4vw, 2rem) 4.5rem;
 }
+.page.board { max-width: 90rem; }
 .page.organizer { max-width: 52rem; }
 .page.narrow { max-width: 38rem; }
 .masthead {
@@ -113,6 +114,16 @@ section { margin-bottom: 3.35rem; }
   color: var(--muted);
   font-size: 0.92rem;
   font-variant-numeric: tabular-nums;
+}
+@media (min-width: 64rem) {
+  .standings-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 2.5rem;
+  }
+  .standings-grid.leaderboards-grid {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
 }
 .standings-lead {
   display: flex;
@@ -337,7 +348,7 @@ input.verification-code {
 }
 .round-links { margin-top: 0.8rem; }
 #round-map {
-  height: clamp(18rem, 53vw, 27rem);
+  height: clamp(18rem, 62vh, 44rem);
   border: 1px solid var(--rule);
   background: var(--paper);
 }

@@ -7,8 +7,10 @@
   <p class="subhead"><time datetime="{{ day.isoformat() }}">{{ label }}</time></p>
 {% endblock %}
 {% block content %}
-  {{ daily_table("Daily individual") }}
-  {{ teams_table("Daily team") }}
+  <div class="standings-grid leaderboards-grid">
+    {{ daily_table("Daily individual") }}
+    {{ teams_table("Daily team") }}
+  </div>
   <section aria-labelledby="total-heading">
     <div class="section-head"><h2 id="total-heading">Total individual</h2></div>
     <table aria-labelledby="total-heading">
