@@ -81,7 +81,8 @@ def profile_return_path(value):
 
 def map_pin(round_index, lat, lng, label, **extra):
     return dict(round=round_index, lat=lat, lng=lng, label=label,
-                maps=f"https://www.google.com/maps?q={lat},{lng}", **extra)
+                maps=f"https://www.google.com/maps/@?api=1&map_action=pano&viewpoint={lat},{lng}",
+                **extra)
 
 
 def create_app(*, fetch_rankings=None, create_challenge=None):

@@ -842,7 +842,7 @@ def test_day_and_historical_map_spoilers(spoilers):
                 assert page.status_code == 200 and page.headers["Cache-Control"] == "no-store"
                 assert b"after you have a result for this day" in page.data
                 for hidden in (official, guess, b"-79.65432", b"-80.87654", b"round-pins",
-                               b"3,456", b"https://www.google.com/maps?q="):
+                               b"3,456", b"https://www.google.com/maps/"):
                     assert hidden not in page.data
         for client in allowed:
             page = client.get(path)
@@ -854,9 +854,10 @@ def test_day_and_historical_map_spoilers(spoilers):
             pins = json.loads(re.search(
                 rb'<script type="application/json" id="round-pins">(.*?)</script>', round_page.data,
             )[1])
+            street_view = "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint="
             assert [(pin["lat"], pin["lng"], pin.get("guess", False), pin["maps"]) for pin in pins] == [
-                (float(official), -79.65432, False, f"https://www.google.com/maps?q={official.decode()},-79.65432"),
-                (float(guess), -80.87654, True, f"https://www.google.com/maps?q={guess.decode()},-80.87654"),
+                (float(official), -79.65432, False, f"{street_view}{official.decode()},-79.65432"),
+                (float(guess), -80.87654, True, f"{street_view}{guess.decode()},-80.87654"),
             ]
             assert b'<td class="num">345</td>' in round_page.data
             assert f'href="{path}?player=runner#locations"'.encode() in page.data
