@@ -866,10 +866,13 @@ def test_day_and_historical_map_spoilers(spoilers):
             assert guess in player_page.data
 
 
-def test_map_script_enables_wheel_zoom_and_opens_pin_url(spoilers):
+def test_map_script_sets_view_before_accessing_pin_icons(spoilers):
     _, _, _, _, _, guest, _, _ = spoilers
     script = guest.get("/static/map.js")
     assert script.status_code == 200
+    icon_access = script.data.index(b"marker.getElement()")
+    assert script.data.index(b"map.fitBounds(") < icon_access
+    assert script.data.index(b"map.setView(") < icon_access
     assert b"scrollWheelZoom: true" in script.data
     assert b'window.open(pin.maps, "_blank", "noopener,noreferrer")' in script.data
     assert b"Inspect round" in script.data

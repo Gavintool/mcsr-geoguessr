@@ -341,9 +341,6 @@ input.verification-code {
   border: 1px solid var(--rule);
   background: var(--paper);
 }
-[data-theme="dark"] #round-map .leaflet-tile-pane {
-  filter: brightness(0.7) saturate(0.82) contrast(1.12);
-}
 #round-map .round-marker {
   color: #2d1b0b;
   font: 600 0.85rem "Source Sans 3", sans-serif;

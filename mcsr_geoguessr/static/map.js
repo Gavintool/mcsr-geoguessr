@@ -4,6 +4,11 @@ if (!window.L) {
 } else {
   const pins = JSON.parse(document.querySelector("#round-pins").textContent);
   const map = L.map(mapElement, {scrollWheelZoom: true});
+  if (pins.length) {
+    map.fitBounds(pins.map(pin => [pin.lat, pin.lng]), {padding: [28, 28], maxZoom: 8});
+  } else {
+    map.setView([0, 0], 2);
+  }
   L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
     subdomains: "abcd",
     maxZoom: 20,
@@ -26,17 +31,20 @@ if (!window.L) {
         popupAnchor: [0, -32],
       }),
       title,
-    }).addTo(map);
-    const icon = marker.getElement();
+    });
     const openMaps = () => window.open(pin.maps, "_blank", "noopener,noreferrer");
-    icon.setAttribute("aria-label", title + " (opens Google Maps in a new tab)");
     marker.on("click", openMaps);
-    icon.addEventListener("keydown", event => {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      event.preventDefault();
-      if (event.repeat) return;
-      openMaps();
-      marker.openPopup();
+    marker.on("add", () => {
+      const icon = marker.getElement();
+      if (!icon) return;
+      icon.setAttribute("aria-label", title + " (opens Google Maps in a new tab)");
+      icon.addEventListener("keydown", event => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        if (event.repeat) return;
+        openMaps();
+        marker.openPopup();
+      });
     });
 
     const roundLink = document.querySelector(`[data-round="${pin.round}"]`);
@@ -48,8 +56,8 @@ if (!window.L) {
       inspect.textContent = "Inspect round";
       caption.append(document.createElement("br"), inspect);
     }
-    marker.bindPopup(caption);
+    marker.bindPopup(caption).addTo(map);
   }
 
-  map.fitBounds(pins.map(pin => [pin.lat, pin.lng]), {padding: [28, 28], maxZoom: 8});
+  requestAnimationFrame(() => map.invalidateSize({pan: false}));
 }
