@@ -1,15 +1,21 @@
 from dataclasses import dataclass
+from io import BytesIO
 from typing import Literal, TypedDict
 from unicodedata import category
 from urllib.parse import urlsplit
 
 from flask import url_for
+from PIL import Image, ImageOps
 
 from .models import Player
 
 
 DISPLAY_NAME_LIMIT = 40
-AVATAR_LIMIT = 512 * 1024
+AVATAR_UPLOAD_LIMIT_MIB = 8
+AVATAR_UPLOAD_LIMIT = AVATAR_UPLOAD_LIMIT_MIB * 1024 * 1024
+AVATAR_REQUEST_LIMIT = AVATAR_UPLOAD_LIMIT + 32 * 1024
+AVATAR_MAX_EDGE = 512
+AVATAR_SIZE_ERROR = f"Upload a profile picture no larger than {AVATAR_UPLOAD_LIMIT_MIB} MiB."
 
 
 class ImageAvatar(TypedDict):
@@ -77,16 +83,26 @@ def parse_avatar_url(value: str) -> str:
     return value
 
 
-def parse_avatar_upload(image: bytes) -> str:
-    if len(image) > AVATAR_LIMIT:
-        raise ValueError("Upload an image no larger than 512 KiB.")
-    if image.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if image.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if image.startswith(b"RIFF") and image[8:16] in {b"WEBPVP8 ", b"WEBPVP8L", b"WEBPVP8X"}:
-        return "image/webp"
-    raise ValueError("Upload a JPEG, PNG, or WebP image.")
+def parse_avatar_upload(image: bytes) -> tuple[bytes, str]:
+    if len(image) > AVATAR_UPLOAD_LIMIT:
+        raise ValueError(AVATAR_SIZE_ERROR)
+    try:
+        with Image.open(BytesIO(image), formats=("JPEG", "PNG", "WEBP")) as source:
+            source_format = source.format
+            source.draft("RGB", (AVATAR_MAX_EDGE, AVATAR_MAX_EDGE))
+            avatar = ImageOps.exif_transpose(source)
+            preserve_alpha = source_format == "PNG" and avatar.has_transparency_data
+            avatar = avatar.convert("RGBA" if preserve_alpha else "RGB")
+            avatar.thumbnail((AVATAR_MAX_EDGE, AVATAR_MAX_EDGE), Image.Resampling.LANCZOS)
+            avatar.info.clear()
+            output = BytesIO()
+            if preserve_alpha:
+                avatar.save(output, format="PNG", optimize=True)
+                return output.getvalue(), "image/png"
+            avatar.save(output, format="JPEG", quality=85, optimize=True)
+            return output.getvalue(), "image/jpeg"
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        raise ValueError("Upload a valid JPEG, PNG, or WebP image.") from None
 
 
 def player_avatar(player: Player, upload_hash: str | None = None) -> Avatar:

@@ -1,4 +1,5 @@
 Flask==3.1.2
+Pillow==13.0.0
 SQLAlchemy==2.0.44
 gunicorn==23.0.0
 psycopg[binary]==3.2.13

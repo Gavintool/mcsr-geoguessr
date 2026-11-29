@@ -9,10 +9,11 @@ from threading import Barrier
 from unittest.mock import Mock
 
 import pytest
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from mcsr_geoguessr.account import AVATAR_LIMIT, parse_display_name
+from mcsr_geoguessr.account import AVATAR_UPLOAD_LIMIT, parse_display_name
 from mcsr_geoguessr.app import CONNECT_ATTEMPTS, DEFAULT_ORGANIZER_ID, create_app
 from mcsr_geoguessr.geoguessr import ImportError as RankingsError, parse_challenge, parse_rankings
 from mcsr_geoguessr.models import (
@@ -913,13 +914,25 @@ def test_profile_preferences_set_change_clear_and_reject_invalid(spoilers):
     page = runner.get("/profile")
     assert page.headers["Cache-Control"] == "no-store"
     flag_pickers = re.findall(rb'<fieldset\b[^>]*>\s*<legend>([^<]+)</legend>(.*?)</fieldset>', page.data, re.S)
-    assert [legend for legend, options in flag_pickers][:2] == [b"Pride flags", b"Country and territory flags"]
-    pride_picker, country_picker = (options for legend, options in flag_pickers[:2])
-    assert b"Intersex-inclusive Progress Pride" in pride_picker
-    assert b"https://commons.wikimedia.org/" in pride_picker
+    assert [legend for legend, options in flag_pickers] == [b"Flags", b"Flags"]
+    picker = flag_pickers[-1][1]
+    assert b'type="search"' in picker and b"Filter by name or code" in picker
+    assert b'data-flag="rainbow"' in picker
+    assert b"Intersex-inclusive Progress Pride" in picker
+    assert b"https://commons.wikimedia.org/" in picker
     for flag_id in (b"us", b"hk", b"xk", b"gb-nir"):
-        assert b'name="flags" value="' + flag_id + b'"' in country_picker
-        assert b"https://flagcdn.com/" + flag_id + b".svg" in country_picker
+        assert b'data-flag="' + flag_id + b'"' in picker
+        assert b'name="flags" value="' + flag_id + b'"' in picker
+        assert b"https://flagcdn.com/" + flag_id + b".svg" in picker
+    assert b'class="flag-options"' in picker
+    assert page.data.count(b'Save profile</button>') == 2
+    assert b'id="account-profile-form"' in page.data
+    assert b'form="account-profile-form">Save profile</button>' in page.data
+    assert b"JPEG, PNG or WebP up to 8 MiB." in page.data
+    css = runner.get("/static/style.css").data
+    assert re.search(rb'\.flag-options\s*\{[^}]*max-height:[^}]*\}', css)
+    assert re.search(rb'\.flag-options\s*\{[^}]*overflow-y:\s*auto', css)
+    assert re.search(rb'\.profile-save\s*\{[^}]*position:\s*sticky', css)
 
     def save(**fields):
         return runner.post("/profile", data={"csrf": csrf(runner, "/profile"), **fields})
@@ -1116,14 +1129,18 @@ def test_custom_avatar_upload_url_and_clear(spoilers, profiles):
 
     with Session(engine) as db:
         upload = db.get(PlayerAvatar, "runner")
-        assert upload.image_data == png and upload.mime_type == "image/png"
+        assert upload.mime_type == "image/png"
+        stored_bytes = upload.image_data
         assert db.get(Player, "runner").custom_avatar_url is None
         version = upload.content_hash
     path = f"/avatars/runner?v={version}"
     assert path.encode() in runner.get("/").data
     assert path.encode() in runner.get("/profile").data
     image = guest.get(path)
-    assert image.data == png and image.mimetype == "image/png"
+    assert image.data == stored_bytes and image.mimetype == "image/png"
+    with Image.open(BytesIO(image.data)) as stored:
+        stored.load()
+        assert stored.format == "PNG" and stored.size == (1, 1) and stored.mode == "RGBA"
     assert image.cache_control.public and image.cache_control.max_age == 300
     assert image.headers["X-Content-Type-Options"] == "nosniff"
     assert guest.get(path, headers={"If-None-Match": image.headers["ETag"]}).status_code == 304
@@ -1131,9 +1148,17 @@ def test_custom_avatar_upload_url_and_clear(spoilers, profiles):
     for unsafe in ("http://example.org/a", "javascript:alert(1)", "data:image/png;base64,x",
                    "file:///a.png", "https://user:pass@example.org/a", "https://example.org/a b",
                    "https://example.org/a\\b", "https://example.org/a\u200b", "https://" + "x" * 2048):
-        assert save(custom_avatar_url=unsafe, display_name="Changed").status_code == 400
-    for invalid in (b"<svg/>", b"<html>image</html>", png + b"x" * AVATAR_LIMIT):
-        assert save(avatar_upload=(BytesIO(invalid), "avatar.png"), display_name="Changed").status_code == 400
+        response = save(custom_avatar_url=unsafe, display_name="Changed")
+        assert response.status_code == 400 and b"Enter an HTTPS image URL" in response.data
+    for invalid in (b"<svg/>", b"<html>image</html>", png[:20]):
+        response = save(
+            avatar_upload=(BytesIO(invalid), "avatar.png"), display_name="Changed",
+            pronouns="they/them", flags=["rainbow"], custom_avatar_url=avatar_url,
+        )
+        assert response.status_code == 400
+        assert b"Upload a valid JPEG, PNG, or WebP image." in response.data
+        assert b'value="Changed"' in response.data and b'value="rainbow" checked' in response.data
+        assert b'value="they/them" selected' in response.data and f'value="{avatar_url}"'.encode() in response.data
     page = runner.get("/profile").data
     assert all(value in page for value in (path.encode(), b'value="Daily Runner"', b'value="they/them" selected'))
 
@@ -1158,3 +1183,43 @@ def test_custom_avatar_upload_url_and_clear(spoilers, profiles):
     assert save(clear_avatar="1").status_code == 303
     assert guest.get(path).status_code == 404
     assert b'>DR</span>' in runner.get("/").data
+
+
+def test_large_profile_photo_and_upload_limits(spoilers):
+    app, _, runner, _, _, guest, _, _ = spoilers
+    photo = BytesIO()
+    exif = Image.Exif()
+    exif[274] = 6
+    Image.effect_noise((2400, 1800), 90).convert("RGB").save(photo, "JPEG", quality=96, exif=exif)
+    assert 512 * 1024 < photo.tell() < AVATAR_UPLOAD_LIMIT
+    original_size = photo.tell()
+    photo.seek(0)
+    token = csrf(runner, "/profile")
+    response = runner.post("/profile", data={"csrf": token, "avatar_upload": (photo, "phone.jpg")})
+    assert response.status_code == 303
+    served = guest.get("/avatars/runner")
+    assert served.status_code == 200 and served.mimetype == "image/jpeg"
+    assert len(served.data) < original_size
+    with Image.open(BytesIO(served.data)) as stored:
+        stored.load()
+        assert stored.size == (384, 512)
+        assert 274 not in stored.getexif()
+
+    message = b"Upload a profile picture no larger than 8 MiB."
+    response = runner.post("/profile", data={
+        "csrf": token, "avatar_upload": (BytesIO(b"x" * (AVATAR_UPLOAD_LIMIT + 1)), "too-big.jpg"),
+    })
+    assert response.status_code == 400 and message in response.data
+
+    response = runner.post("/profile", data={
+        "csrf": token,
+        "avatar_upload": (BytesIO(b"x" * app.config["MAX_CONTENT_LENGTH"]), "too-big.jpg"),
+        "next": "//example.org",
+    })
+    assert response.status_code == 303 and response.location == "/profile"
+    page = runner.get(response.location)
+    assert message in page.data
+    for body in (response.data, page.data):
+        assert b"Request Entity Too Large" not in body
+        assert b"The data value transmitted exceeds the capacity limit." not in body
+    assert guest.get("/avatars/runner").data == served.data

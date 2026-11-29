@@ -5,6 +5,7 @@
 {% block heading %}<h1>Profile</h1><p class="subhead">{{ account.player.display_name }}</p>{% endblock %}
 {% block content %}
   <p class="note">Pronouns and flags are optional. Saved choices appear beside your name on the scoreboard.</p>
-  {{ preferences(account) }}
+  {{ preferences(account, next_path=next_path|default(''), error=profile_error|default(none),
+    submitted=submitted_profile|default(none)) }}
 {% endblock %}
 {% block footer %}<a href="{{ url_for('public') }}">Today</a>{% endblock %}

@@ -16,10 +16,11 @@ from sqlalchemy import create_engine, delete, event, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from .account import (
-    AVATAR_LIMIT, AccountView, account_avatar, parse_avatar_upload, parse_avatar_url,
-    parse_display_name, player_avatar,
+    AVATAR_REQUEST_LIMIT, AVATAR_SIZE_ERROR, AVATAR_UPLOAD_LIMIT, AVATAR_UPLOAD_LIMIT_MIB,
+    AccountView, account_avatar, parse_avatar_upload, parse_avatar_url, parse_display_name, player_avatar,
 )
 from .daily_service import update_daily
 from .flags import FLAGS, PRONOUN_LIMIT, PRONOUN_PRESETS, parse_preferences
@@ -114,7 +115,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
         SESSION_COOKIE_SAMESITE="Lax",
         PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
         GEOGUESSR_COOKIE_CONFIGURED=bool(cookie),
-        MAX_CONTENT_LENGTH=AVATAR_LIMIT + 32 * 1024,
+        MAX_CONTENT_LENGTH=AVATAR_REQUEST_LIMIT,
     )
     engine = create_engine(
         url, pool_pre_ping=True, hide_parameters=True,
@@ -204,6 +205,13 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     def database_error(_):
         return "The scoreboard database is temporarily unavailable.", 503
 
+    @app.errorhandler(RequestEntityTooLarge)
+    def request_too_large(_):
+        if request.endpoint == "profile" and request.method == "POST":
+            flash(AVATAR_SIZE_ERROR)
+            return redirect(url_for("profile"), code=303)
+        return "The submitted form is too large.", 413
+
     @app.get("/health")
     def health():
         return "ok\n", 200
@@ -291,28 +299,41 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     def profile():
         if request.method == "POST":
             require_csrf()
+            with Session(engine) as db:
+                if connected_user(db) is None:
+                    abort(403)
+            submitted_profile = {
+                "name": request.form.get("display_name"),
+                "pronouns": request.form.get("pronouns", ""),
+                "custom_pronouns": request.form.get("custom_pronouns", ""),
+                "flags": request.form.getlist("flags"),
+                "avatar_url": request.form.get("custom_avatar_url", ""),
+                "clear_avatar": request.form.get("clear_avatar") == "1",
+            }
+            submitted_name = submitted_profile["name"]
+            next_path = profile_return_path(request.form.get("next", ""))
+            upload = request.files.get("avatar_upload")
+            clear_avatar = submitted_profile["clear_avatar"]
+            custom_url = submitted_profile["avatar_url"]
+            image_data = mime_type = None
+            try:
+                name = parse_display_name(submitted_name) if submitted_name else None
+                if upload is not None and upload.filename:
+                    image_data, mime_type = parse_avatar_upload(upload.stream.read(AVATAR_UPLOAD_LIMIT + 1))
+                elif custom_url and not clear_avatar:
+                    custom_url = parse_avatar_url(custom_url)
+                pronouns, flags = parse_preferences(
+                    submitted_profile["pronouns"], submitted_profile["custom_pronouns"], submitted_profile["flags"],
+                )
+            except ValueError as error:
+                return render_template(
+                    "profile.html", profile_error=str(error), submitted_profile=submitted_profile,
+                    next_path=next_path,
+                ), 400
             with write_session(engine) as db:
                 viewer = connected_user(db)
                 if viewer is None:
                     abort(403)
-                submitted_name = request.form.get("display_name")
-                upload = request.files.get("avatar_upload")
-                clear_avatar = request.form.get("clear_avatar") == "1"
-                custom_url = request.form.get("custom_avatar_url", "")
-                image_data = mime_type = None
-                try:
-                    name = parse_display_name(submitted_name) if submitted_name else None
-                    if upload is not None and upload.filename:
-                        image_data = upload.stream.read(AVATAR_LIMIT + 1)
-                        mime_type = parse_avatar_upload(image_data)
-                    elif custom_url and not clear_avatar:
-                        custom_url = parse_avatar_url(custom_url)
-                    pronouns, flags = parse_preferences(
-                        request.form.get("pronouns", ""), request.form.get("custom_pronouns", ""),
-                        request.form.getlist("flags"),
-                    )
-                except ValueError as error:
-                    abort(400, str(error))
                 player = db.get(Player, viewer.geoguessr_user_id)
                 if submitted_name is not None:
                     linked_name = player.geoguessr_name
@@ -335,7 +356,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                 db.execute(delete(PlayerFlag).where(PlayerFlag.player_id == player.user_id))
                 db.add_all(PlayerFlag(player_id=player.user_id, flag_id=flag_id) for flag_id in flags)
             flash("Profile saved.")
-            return redirect(profile_return_path(request.form.get("next", "")), code=303)
+            return redirect(next_path, code=303)
         with Session(engine) as db:
             viewer = connected_user(db)
             if viewer is None:
@@ -391,7 +412,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     @app.context_processor
     def form_helpers():
         return {"csrf_token": csrf_token, "dilute": dilute, "flag_registry": FLAGS,
-                "pronoun_limit": PRONOUN_LIMIT}
+                "pronoun_limit": PRONOUN_LIMIT, "avatar_upload_limit_mib": AVATAR_UPLOAD_LIMIT_MIB}
 
     @app.context_processor
     def account_context():
