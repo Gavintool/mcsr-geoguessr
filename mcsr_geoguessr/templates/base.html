@@ -13,6 +13,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=Source+Serif+4:opsz,ital,wght@8..60,0,400;8..60,0,600;8..60,1,400&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  {% block head %}{% endblock %}
 </head>
 <body>
   <main class="page {% block page_class %}{% endblock %}">
@@ -20,6 +21,7 @@
       <p class="kicker">MCSR × GeoGuessr</p>
       {% block heading %}{% endblock %}
     </header>
+    {% block navigation %}{% endblock %}
     {% set messages = get_flashed_messages() %}
     {% for message in messages %}
       <p class="flash" role="status">{{ message }}</p>

@@ -1,6 +1,6 @@
 # MCSR × GeoGuessr
 
-A daily team scoreboard for the Minecraft speedrunning community. The public sheet shows the date, team totals, and individual rankings. Approved players and signed-in organizers can open the day's GeoGuessr challenge. The MCSR seed slot displays an em dash.
+A daily team scoreboard for the Minecraft speedrunning community. The daily board shows team standings, individual scores, and a round map. Approved players and signed-in organizers can open the day's GeoGuessr challenge. The MCSR seed slot displays an em dash.
 
 ## Local setup
 
@@ -16,6 +16,8 @@ flask --app mcsr_geoguessr.app run
 
 Open [Today](http://127.0.0.1:5000/) or use `/days/YYYY-MM-DD` for a particular date. An empty SQLite database gets a demo day with example teams and scores. The demo challenge URL is illustrative. The demo day stays on the date the database was seeded.
 
+The **Leaderboards** tab shows daily individual, daily team, and all-time individual standings. Expand a team to see each member’s contribution. Open a player’s daily score for their round breakdown. The board reveals round locations, scores, and guesses after you have a result for that date. Organizers can see them for any date. Pins appear when GeoGuessr supplies coordinates.
+
 ## Accounts and organizer access
 
 Choose **Connect GeoGuessr** and enter your profile URL or user ID. Open your GeoGuessr profile, add the Personal Bio widget if needed, and save the code from the connect page in your bio. Return within 15 minutes and choose **Verify bio**. You can remove the code after verification. Reconnecting requires a fresh code and keeps your access status.
@@ -24,7 +26,7 @@ New players enter the organizer’s review queue. The request-access page shows 
 
 The organizer connects with [GeoGuessr account `64804d254d58427977b51bf1`](https://www.geoguessr.com/user/64804d254d58427977b51bf1). The verified account automatically gets challenge access and the organizer dashboard. In **Settings** on that dashboard, an admin can grant or remove admin access for any other connected account. The configured organizer cannot be removed. Denying challenge access also removes admin access. If `ADMIN_KEY` is configured, **Emergency organizer login** is available on `/admin`. HTTP clients can also use `X-Admin-Key` or `Authorization: Bearer …` with that key.
 
-Challenge links open in a new tab. The scoreboard stays where it is.
+Challenge links open in a new tab. Connected players can use **Profile** in the footer to set or clear public pronouns and pride flags.
 
 **Grant** assigns an unassigned player to a randomly selected existing team. If there are no teams, the player is approved and stays unassigned. After a team exists, grant again or assign the player manually. Repeated approval keeps existing assignments, and denial revokes challenge access while preserving membership. Team edits apply across dates because scoring uses current membership.
 
@@ -67,9 +69,9 @@ For an optional manual run, use `.venv/bin/python -m mcsr_geoguessr.daily`. It u
 
 Organizer accepts HTTPS GeoGuessr challenge and results URLs. Refresh uses the unofficial `/api/v3/results/highscores/{token}` endpoint. It follows pagination tokens or continues through the offset endpoint in batches of 26 when a full highscores page has no cursor. The importer accepts integer and object-wrapped scores, including scores nested under the game or player.
 
-A successful refresh upserts scores and placements by day and player. Replacing the challenge token removes the previous challenge's scores for that date. A failed import leaves the saved challenge and rankings intact, including a token saved by daily creation before its first import. Individual placement uses explicit API placements or the order of the API's highscores list. Unordered fixtures sort by descending score, then by case-folded display name and user ID.
+A successful refresh stores scores, placements, and available round details. It fills missing official locations as they become available. Replacing or resetting a challenge clears its saved results, round details, and locations. A failed import leaves the saved challenge and rankings intact, including a token saved by daily creation before its first import. Individual placement uses explicit API placements or the order of the API's highscores list. Unordered fixtures sort by descending score, then by case-folded display name and user ID.
 
-`team_day_score` in `mcsr_geoguessr/scoring.py` sums each team's member scores for the day. Unassigned players still appear in individual rankings. Teams with equal totals are listed alphabetically.
+Each raw daily total is divided by ten and rounded down for the scoreboard. For example, 19,318 raw becomes 1,931 points. A team sums the daily points of its current members. Total individual standings sum each player’s daily points across stored dates. A round breakdown shows the original score and the points for each available round. Unassigned players still appear in individual rankings. Teams with equal totals are listed alphabetically.
 
 When `GEOGUESSR_TIMEOUT_PLAY=true` and the first rankings fetch is empty, the server can start the challenge using the configured GeoGuessr account, submit timeout guesses, and fetch rankings again. This records a run on the cookie account. The loop has a ten-round cap and shares the import's request time budget. Entries whose guess data shows a timeout in every round are filtered out. [Reference bot implementation](https://github.com/ldcWV/daily-geoguessr-bot/blob/main/browser_side.py)
 
@@ -83,6 +85,6 @@ The demo seeder passes its bundled fixture through the ranking parser and import
 
 The tests use temporary SQLite databases, synthetic credentials, and mocked GeoGuessr responses. They cover URL validation, daily retries, pagination, timeout play, access review and visibility, CSRF, team scoring, and the appearance control.
 
-Startup creates tables and migrates existing SQLite and PostgreSQL user tables to GeoGuessr identity while preserving account IDs and access status. Players who previously signed in with email must verify their GeoGuessr profiles.
+Startup creates tables and migrates existing SQLite and PostgreSQL databases, preserving account IDs, access status, and raw results. Players who previously signed in with email must verify their GeoGuessr profiles.
 
 `render.yaml` defines the `mcsr-geoguessr` web service and `mcsr-geoguessr-db` PostgreSQL database. The Blueprint has no hourly cron. Configure `GEOGUESSR_NCFA` on the web service for live challenge creation and rankings. Public boards and profile verification work without it. [Render Blueprint](render.yaml)

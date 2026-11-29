@@ -1,5 +1,5 @@
-{% extends "base.html" %}
-{% set label = day.day ~ ' ' ~ day.strftime('%B %Y') %}
+{% extends "board_base.html" %}
+{% from "standings.html" import teams_table, daily_table, player_name with context %}
 {% block title %}{{ label }}{% endblock %}
 {% block page_class %}board{% endblock %}
 {% block heading %}
@@ -26,72 +26,86 @@
     </div>
   </dl>
 
-  <section aria-labelledby="teams-heading">
-    <div class="section-head">
-      <h2 id="teams-heading">Teams</h2>
-      {% if teams %}<p class="section-count">{{ teams|length }} {{ 'team' if teams|length == 1 else 'teams' }}</p>{% endif %}
-    </div>
-    {% if teams %}
-      <p class="standings-lead">
-        <span class="standings-score">{{ "{:,}".format(teams[0][1]) }}</span>
-        <span class="standings-who">{{ teams[0][0] }}
-          {% if teams|length > 1 and teams[0][1] == teams[1][1] %}
-            <span>tied with {{ teams[1][0] }}</span>
-          {% elif teams|length > 1 %}
-            <span>ahead of {{ teams[1][0] }} by {{ "{:,}".format(teams[0][1] - teams[1][1]) }}</span>
+  <section aria-labelledby="map-heading" id="locations">
+    <div class="section-head"><h2 id="map-heading">Round locations</h2></div>
+    {% if locations is none %}
+      <p class="note">Locations and round breakdowns appear after you have a result for this day.</p>
+    {% else %}
+      {% if not locations %}<p class="note">GeoGuessr provided no official locations for this day.</p>{% endif %}
+      {% if pins %}
+        <div id="round-map" aria-label="Map of round locations and guesses"></div>
+        <script type="application/json" id="round-pins">{{ pins|tojson }}</script>
+        <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+        <script defer src="{{ url_for('static', filename='map.js') }}"></script>
+      {% endif %}
+      {% if locations %}
+        <nav class="round-links" aria-label="Official rounds">
+          <a href="{{ board_url }}#locations">All rounds</a>
+          {% for point in locations %}
+            <a href="{{ url_for('public', day=dated, round=point.round_index) }}#locations"
+              data-round="{{ point.round_index }}"{% if point.round_index == round_index %} aria-current="page"{% endif %}>Round {{ point.round_index }}</a>
+          {% endfor %}
+        </nav>
+      {% endif %}
+      {% if selected or round_index %}
+        <div id="breakdown" class="breakdown">
+          {% if selected %}
+            <h3>{{ player_name(selected.Player) }}</h3>
+            <p>{{ "{:,}".format(selected.Result.total_score) }} raw · {{ "{:,}".format(dilute(selected.Result.total_score)) }} points</p>
+          {% else %}
+            <h3>Round {{ round_index }}</h3>
+            {% if not pins|rejectattr('guess', 'defined')|list %}
+              <p class="note">GeoGuessr provided no official pin for this round.</p>
+            {% endif %}
           {% endif %}
-        </span>
-      </p>
+          {% if not pins|selectattr('guess', 'defined')|list %}
+            <p class="note">GeoGuessr provided no guess locations for this breakdown.</p>
+          {% else %}
+            <p class="note">Accent markers show guesses.</p>
+          {% endif %}
+          {% if details %}
+            <table aria-label="Round breakdown">
+              <thead><tr>
+                <th scope="col">{{ 'Round' if selected else 'Player' }}</th>
+                <th scope="col" class="num">Raw</th><th scope="col" class="num">Points</th>
+              </tr></thead>
+              <tbody>
+                {% for detail, player in details %}
+                  <tr>
+                    <td>{% if selected %}{{ detail.round_index }}{% else %}{{ player_name(player) }}{% endif %}</td>
+                    <td class="num">{{ "{:,}".format(detail.score) if detail.score is not none else '—' }}</td>
+                    <td class="num">{{ "{:,}".format(dilute(detail.score)) if detail.score is not none else '—' }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          {% else %}
+            <p class="note">GeoGuessr provided no round details for this breakdown.</p>
+          {% endif %}
+        </div>
+      {% endif %}
     {% endif %}
-    <table aria-labelledby="teams-heading">
-      <thead><tr><th scope="col">#</th><th scope="col">Team</th><th scope="col" class="num">Score</th></tr></thead>
-      <tbody>
-        {% for name, total in teams %}
-          <tr><td class="place">{{ loop.index }}</td><td>{{ name }}</td><td class="num">{{ "{:,}".format(total) }}<span class="meter" style="--share: {{ ((total * 100 / teams[0][1])|round(1)) if teams[0][1] else 0 }}%"></span></td></tr>
-        {% else %}
-          <tr><td colspan="3" class="empty">No teams yet.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
   </section>
 
-  <section aria-labelledby="rankings-heading">
-    {% set peak = rankings|map(attribute='total_score')|max if rankings else 0 %}
-    <div class="section-head">
-      <h2 id="rankings-heading">Rankings</h2>
-      {% if rankings %}<p class="section-count">{{ rankings|length }} {{ 'player' if rankings|length == 1 else 'players' }}</p>{% endif %}
-    </div>
-    <table aria-labelledby="rankings-heading">
-      <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col">Team</th><th scope="col" class="num">Score</th></tr></thead>
-      <tbody>
-        {% for row in rankings %}
-          <tr>
-            <td class="place">{{ row.placement }}</td>
-            <td>{{ row.display_name }}</td>
-            <td{% if not row.team_name %} class="unmapped"{% endif %}>{{ row.team_name or '—' }}</td>
-            <td class="num">{{ "{:,}".format(row.total_score) }}<span class="meter" style="--share: {{ ((row.total_score * 100 / peak)|round(1)) if peak else 0 }}%"></span></td>
-          </tr>
-        {% else %}
-          <tr><td colspan="4" class="empty">No rankings yet.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </section>
-
+  {% if teams %}
+    <p class="standings-lead">
+      <span class="standings-score">{{ "{:,}".format(teams[0][1]) }}</span>
+      <span class="standings-who">{{ teams[0][0] }}
+        {% if teams|length > 1 and teams[0][1] == teams[1][1] %}
+          <span>tied with {{ teams[1][0] }}</span>
+        {% elif teams|length > 1 %}
+          <span>ahead of {{ teams[1][0] }} by {{ "{:,}".format(teams[0][1] - teams[1][1]) }}</span>
+        {% endif %}
+      </span>
+    </p>
+  {% endif %}
+  {{ teams_table("Teams", limit=10) }}
+  {{ daily_table("Rankings", limit=10) }}
 {% endblock %}
-{% block footer %}
-  {% if request.view_args.get('day') %}<a href="{{ url_for('public') }}">Today</a>{% endif %}
-  {% if viewer and viewer.status != "approved" and not organizer %}
-    <a href="{{ url_for('request_access') }}">Request access</a>
+{% block head %}
+  {% if pins %}
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   {% endif %}
-  {% if viewer or organizer %}
-    <form class="inline" method="post" action="{{ url_for('logout') }}">
-      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-      <button class="text-button" type="submit">Log out</button>
-    </form>
-  {% else %}
-    <a href="{{ url_for('connect') }}">Connect GeoGuessr</a>
-  {% endif %}
-  {% if organizer %}<a href="{{ url_for('admin') }}#settings">Settings</a>{% endif %}
-  <a href="{{ url_for('admin') }}">Organizer</a>
 {% endblock %}

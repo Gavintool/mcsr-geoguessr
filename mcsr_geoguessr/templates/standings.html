@@ -1,0 +1,79 @@
+{% macro flag_icon(flag_id, labelled=true) %}
+  {% set flag = flag_registry.get(flag_id) %}
+  {% if flag %}
+    <img class="pride-flag" src="{{ url_for('static', filename='flags/' ~ flag_id ~ '.svg') }}"
+      alt="{{ flag.label if labelled else '' }}"{% if labelled %} title="{{ flag.label }}"{% endif %}>
+  {% endif %}
+{% endmacro %}
+
+{% macro player_name(player) %}
+  {{ player.display_name }}{% if player.pronouns %} <span class="pronouns">{{ player.pronouns }}</span>{% endif %}
+  {% for flag_id in flags_by_player.get(player.user_id, ()) %}{{ flag_icon(flag_id) }}{% endfor %}
+{% endmacro %}
+
+{% macro score_link(player, route_day, points) %}
+  <a href="{{ url_for('public', day=route_day, player=player.user_id) }}#locations"
+    aria-label="{{ player.display_name }}, {{ points }} points, round breakdown">{{ "{:,}".format(points) }}</a>
+{% endmacro %}
+
+{% macro teams_table(heading, limit=none) %}
+  <section aria-labelledby="teams-heading">
+    <div class="section-head"><h2 id="teams-heading">{{ heading }}</h2></div>
+    <table aria-labelledby="teams-heading">
+      <thead><tr><th scope="col">#</th><th scope="col">Team</th><th scope="col" class="num">Points</th></tr></thead>
+      <tbody>
+        {% for name, points, members in teams[:limit] %}
+          <tr>
+            <td class="place">{{ loop.index }}</td>
+            <td>
+              <details>
+                <summary>{{ name }}</summary>
+                <ul class="contributions">
+                  {% for player, result in members %}
+                    <li>{{ player_name(player) }}
+                      {% if result %}{{ score_link(player, request.view_args.get('day'), dilute(result.total_score)) }}{% else %}0{% endif %}
+                    </li>
+                  {% else %}
+                    <li class="note">No members.</li>
+                  {% endfor %}
+                </ul>
+              </details>
+            </td>
+            <td class="num">{{ "{:,}".format(points) }}<span class="meter" style="--share: {{ ((points * 100 / teams[0][1])|round(1)) if teams[0][1] else 0 }}%"></span></td>
+          </tr>
+        {% else %}
+          <tr><td colspan="3" class="empty">No teams yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if limit and teams|length > limit %}
+      <p class="note"><a href="{{ url_for('leaderboards', day=request.view_args.get('day')) }}#teams-heading">All daily teams</a></p>
+    {% endif %}
+  </section>
+{% endmacro %}
+
+{% macro daily_table(heading, limit=none) %}
+  {% set peak = dilute(rankings|map(attribute='Result.total_score')|max) if rankings else 0 %}
+  <section aria-labelledby="rankings-heading">
+    <div class="section-head"><h2 id="rankings-heading">{{ heading }}</h2></div>
+    <table aria-labelledby="rankings-heading">
+      <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col">Team</th><th scope="col" class="num">Points</th></tr></thead>
+      <tbody>
+        {% for row in rankings[:limit] %}
+          {% set points = dilute(row.Result.total_score) %}
+          <tr>
+            <td class="place">{{ row.Result.placement }}</td>
+            <td>{{ player_name(row.Player) }}</td>
+            <td{% if not row.Team %} class="unmapped"{% endif %}>{{ row.Team.name if row.Team else '—' }}</td>
+            <td class="num">{{ score_link(row.Player, request.view_args.get('day'), points) }}<span class="meter" style="--share: {{ ((points * 100 / peak)|round(1)) if peak else 0 }}%"></span></td>
+          </tr>
+        {% else %}
+          <tr><td colspan="4" class="empty">No rankings yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if limit and rankings|length > limit %}
+      <p class="note"><a href="{{ url_for('leaderboards', day=request.view_args.get('day')) }}#rankings-heading">All daily players</a></p>
+    {% endif %}
+  </section>
+{% endmacro %}

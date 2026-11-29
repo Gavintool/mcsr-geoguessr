@@ -1,0 +1,39 @@
+{% extends "board_base.html" %}
+{% from "standings.html" import teams_table, daily_table, player_name, score_link with context %}
+{% block page_class %}board{% endblock %}
+{% block title %}Leaderboards · {{ label }}{% endblock %}
+{% block heading %}
+  <h1>Leaderboards</h1>
+  <p class="subhead"><time datetime="{{ day.isoformat() }}">{{ label }}</time></p>
+{% endblock %}
+{% block content %}
+  {{ daily_table("Daily individual") }}
+  {{ teams_table("Daily team") }}
+  <section aria-labelledby="total-heading">
+    <div class="section-head"><h2 id="total-heading">Total individual</h2></div>
+    <table aria-labelledby="total-heading">
+      <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col" class="num">Points</th></tr></thead>
+      <tbody>
+        {% for row in totals %}
+          <tr>
+            <td class="place">{{ loop.index }}</td>
+            <td>{{ player_name(row.player) }}</td>
+            <td class="num">
+              <details>
+                <summary aria-label="{{ row.player.display_name }}, {{ row.points }} points, daily scores">{{ "{:,}".format(row.points) }}</summary>
+                <ul class="contributions">
+                  {% for date, points in row.days %}
+                    <li><time datetime="{{ date.isoformat() }}">{{ date.isoformat() }}</time>
+                      {{ score_link(row.player, date.isoformat(), points) }}</li>
+                  {% endfor %}
+                </ul>
+              </details>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="3" class="empty">No rankings yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+{% endblock %}

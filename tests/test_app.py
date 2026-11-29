@@ -11,8 +11,10 @@ from sqlalchemy.orm import Session
 
 from mcsr_geoguessr.app import CONNECT_ATTEMPTS, DEFAULT_ORGANIZER_ID, create_app
 from mcsr_geoguessr.geoguessr import ImportError as RankingsError, parse_challenge, parse_rankings
-from mcsr_geoguessr.models import ConnectVerification, Day, Membership, Player, Result, Team, User
-from mcsr_geoguessr.scoring import team_day_score
+from mcsr_geoguessr.models import (
+    ConnectVerification, Day, DayLocation, Membership, Player, Result, ResultRound, Team, User,
+)
+from mcsr_geoguessr.scoring import dilute, team_day_score
 
 DATE = "2026-11-29"
 LINK = "https://www.geoguessr.com/challenge/sample"
@@ -44,6 +46,13 @@ def csrf(client, path="/admin"):
     return re.search(rb'name="csrf" value="([^"]+)"', client.get(path).data)[1].decode()
 
 
+def team_points(page, name, points):
+    assert re.search(
+        rf'<summary>{re.escape(name)}</summary>.*?</details>\s*</td>\s*<td class="num">{points:,}<',
+        page.get_data(as_text=True), re.S,
+    )
+
+
 def test_demo_public_and_empty_day(setup_app, monkeypatch):
     monkeypatch.setenv("SEED_DEMO", "1")
     first = create_app()
@@ -55,7 +64,7 @@ def test_demo_public_and_empty_day(setup_app, monkeypatch):
     page = client.get("/").get_data(as_text=True)
     assert '<dt>MCSR seed</dt>\n      <dd class="empty">—</dd>' in page
     assert "exampletoken" not in page
-    assert 'Red</td><td class="num">24,810' in page
+    team_points(client.get("/"), "Red", 2481)
     assert '<table aria-labelledby="rankings-heading">' in page
     assert '<td class="unmapped">—</td>' in page
     empty = client.get("/days/2000-01-01").get_data(as_text=True)
@@ -129,18 +138,18 @@ def test_import_refresh_assignment_and_unassignment(setup_app):
         "player_id": "alice", "team_id": team_id + 1, "csrf": token,
     }).status_code == 404
     page = f"/days/{DATE}"
-    assert b'Red</td><td class="num">3,400' in client.get(page).data
+    team_points(client.get(page), "Red", 340)
     assert b"Chloe" in client.get(page).data
     scores["Alice"] = 6000
     client.post("/admin/challenge", data=challenge)
-    assert b'Red</td><td class="num">8,300' in client.get(page).data
+    team_points(client.get(page), "Red", 830)
     with Session(engine) as db:
         results = {row.player_id: row for row in db.scalars(select(Result))}
         assert len(results) == 3
         assert (results["alice"].total_score, results["alice"].placement) == (6000, 1)
 
     client.post("/admin/memberships", data={"player_id": "bruno", "team_id": "", "csrf": token})
-    assert b'Red</td><td class="num">6,000' in client.get(page).data
+    team_points(client.get(page), "Red", 600)
 
 
 def test_failed_refresh_preserves_existing_challenge(setup_app):
@@ -161,7 +170,9 @@ def test_failed_refresh_preserves_existing_challenge(setup_app):
 
 
 def test_scoring():
-    assert team_day_score(iter([12, 45, 3])) == 60
+    assert dilute(19318) == 1931
+    assert dilute(9) == 0
+    assert team_day_score(iter([12, 45, 3])) == 5
     assert team_day_score([]) == 0
 
 
@@ -269,8 +280,8 @@ def test_demo_account_access_and_scoring(setup_app, profiles, monkeypatch):
         assert db.get(Membership, "runner").team_id == original_team
     response = organizer.post("/admin/daily/refresh", data={"csrf": csrf(organizer)}, follow_redirects=True)
     assert b"Rankings refreshed" in response.data
-    total = {"Red": 24810, "Blue": 21440, "Green": 18905}[team_name] + 31000
-    assert f'{team_name}</td><td class="num">{total:,}'.encode() in anonymous.get("/").data
+    total = {"Red": 2481, "Blue": 2144, "Green": 1890}[team_name] + 3100
+    team_points(anonymous.get("/"), team_name, total)
     organizer.post(deny, data={"csrf": csrf(organizer)})
     page = runner.get("/").data
     assert b"Access denied" in page
@@ -437,7 +448,7 @@ def test_startup_adds_admin_column(setup_app):
     engine = first.extensions["scoreboard_db"]
     with engine.begin() as db:
         db.exec_driver_sql("ALTER TABLE users DROP COLUMN is_admin")
-        db.exec_driver_sql("INSERT INTO players VALUES ('runner', 'Runner')")
+        db.exec_driver_sql("INSERT INTO players (user_id, display_name) VALUES ('runner', 'Runner')")
         db.exec_driver_sql("INSERT INTO users (geoguessr_user_id, status) VALUES ('runner', 'approved')")
     engine.dispose()
     app = create_app()
@@ -529,6 +540,10 @@ def reset_day_app(setup_app, monkeypatch):
                     User(id=1, geoguessr_user_id="runner", status="approved")])
         for day in (today, yesterday):
             db.add(Result(day=day, player_id="runner", placement=1, total_score=12345))
+        db.flush()
+        for day in (today, yesterday):
+            db.add(DayLocation(day=day, round_index=1, lat=30.125, lng=40.25))
+            db.add(ResultRound(day=day, player_id="runner", round_index=1, score=1234))
     return app, client, today, replacement
 
 
@@ -548,7 +563,8 @@ def test_reset_today_clears_challenge_and_rankings_and_allows_recreate(reset_day
         entry = db.get(Day, today)
         assert (entry.challenge_url, entry.challenge_token) == (None, None)
         assert (entry.title, entry.number, entry.mcsr_seed) == ("Race", 12, "123")
-        assert db.scalars(select(Result.day)).all() == [today - timedelta(days=1)]
+        for model in (Result, ResultRound, DayLocation):
+            assert db.scalars(select(model.day)).all() == [today - timedelta(days=1)]
         assert db.get(Day, today - timedelta(days=1)).challenge_token == "sample"
         assert db.get(Team, 1).name == "Red"
         assert db.get(Player, "runner").display_name == "Runner"
@@ -647,7 +663,7 @@ def test_public_first_open_cache_expiry_and_forced_refresh(setup_app, monkeypatc
     fetch.assert_not_called()
     page = client.get("/")
     assert page.status_code == 200
-    assert b"12,345" in page.data
+    assert b"1,234" in page.data
     assert LINK.encode() not in page.data
     with Session(app.extensions["scoreboard_db"]) as db:
         day = db.scalar(select(Day.date))
@@ -671,7 +687,7 @@ def test_public_refresh_failure_preserves_data_and_reports_to_organizer(setup_ap
     client = create_app(fetch_rankings=fetch, create_challenge=unexpected_http).test_client()
     page = client.get("/")
     assert page.status_code == 200
-    assert b"24,810" in page.data
+    assert b"2,481" in page.data
     assert b"HTTP 503" not in page.data
     assert b"HTTP 503" in client.get("/admin", headers={"X-Admin-Key": setup_app}).data
 
@@ -692,7 +708,7 @@ def test_startup_migrates_legacy_accounts_and_requires_new_proof(profiles, monke
                 status VARCHAR(8) NOT NULL
             )
         """)
-        db.exec_driver_sql("INSERT INTO players VALUES ('runner', 'Old nick')")
+        db.exec_driver_sql("INSERT INTO players (user_id, display_name) VALUES ('runner', 'Old nick')")
         db.exec_driver_sql(
             "INSERT INTO users VALUES (12, 'legacy@example.test', 'unused', 'runner', 'approved')"
         )
@@ -726,3 +742,188 @@ def test_concurrent_first_opens_across_app_instances(setup_app, monkeypatch):
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert list(pool.map(open_board, apps)) == [200, 200]
     create.assert_called_once()
+
+
+def round_item(user_id, raw, *, lat=None, guess=None):
+    return {"game": {
+        "roundCount": 2,
+        "rounds": [{"lat": lat, "lng": -79.65432}],
+        "player": {
+            "id": user_id, "nick": user_id.title(), "totalScoreInPoints": raw,
+            "guesses": [
+                {"lat": guess, "lng": -80.87654, "roundScore": {"amount": 3456}},
+                {"roundScoreInPoints": 1239},
+            ],
+        },
+    }}
+
+
+@pytest.fixture
+def spoilers(setup_app, profiles):
+    payloads = {
+        "sample": [round_item("runner", 19319, lat=41.123456, guess=42.234567)],
+        "historical": [
+            round_item("runner", 5009, lat=43.345678, guess=44.456789),
+            round_item("other", 919),
+        ],
+        "scores-only": [round_item("runner", 4695)],
+    }
+    profiles["other"] = {"nick": "Other", "bio": None}
+    profiles["spectator"] = {"nick": "Spectator", "bio": None}
+    app = create_app(fetch_rankings=lambda challenge: parse_rankings(payloads[challenge.token]))
+    admin = app.test_client()
+    admin.post("/admin/login", data={"key": setup_app, "csrf": csrf(admin)})
+    today = date.fromisoformat(re.search(rb'id="reset-day"[^>]+value="([^"]+)"', admin.get("/admin").data)[1].decode())
+    historical = today - timedelta(days=1)
+    empty_map = today - timedelta(days=2)
+    for day, token in ((today, "sample"), (historical, "historical"), (empty_map, "scores-only")):
+        assert admin.post("/admin/challenge", data={
+            "day": day.isoformat(), "url": LINK.removesuffix("sample") + token, "csrf": csrf(admin),
+        }).status_code == 303
+    admin.post("/admin/teams", data={"name": "Red", "csrf": csrf(admin)})
+    with Session(app.extensions["scoreboard_db"]) as db:
+        team_id = db.scalar(select(Team.id))
+    for uid in ("runner", "other"):
+        admin.post("/admin/memberships", data={"player_id": uid, "team_id": team_id, "csrf": csrf(admin)})
+    runner, other, spectator, guest = (app.test_client() for _ in range(4))
+    for client, uid in ((runner, "runner"), (other, "other"), (spectator, "spectator")):
+        assert b"Access requested" in connect(client, profiles, uid).data
+    return app, admin, runner, other, spectator, guest, historical, empty_map
+
+
+def test_day_and_historical_map_spoilers(spoilers):
+    _, admin, runner, other, spectator, guest, historical, _ = spoilers
+    for path, official, guess, allowed, blocked in (
+        ("/", b"41.123456", b"42.234567", (admin, runner), (guest, spectator, other)),
+        (f"/days/{historical}", b"43.345678", b"44.456789", (admin, runner, other), (guest, spectator)),
+    ):
+        for client in blocked:
+            for suffix in ("", "?player=runner", "?round=1", "?player=runner&round=1"):
+                page = client.get(path + suffix)
+                assert page.status_code == 200 and page.headers["Cache-Control"] == "no-store"
+                assert b"after you have a result for this day" in page.data
+                for hidden in (official, guess, b"-79.65432", b"-80.87654", b"round-pins", b"3,456"):
+                    assert hidden not in page.data
+        for client in allowed:
+            page = client.get(path)
+            assert page.headers["Cache-Control"] == "no-store"
+            assert official in page.data and b"round-pins" in page.data
+            assert f'href="{path}?round=1#locations"'.encode() in page.data
+            round_page = client.get(path + "?round=1")
+            assert all(value in round_page.data for value in (official, guess, b"Round 1", b"3,456"))
+            assert b'<td class="num">345</td>' in round_page.data
+            assert f'href="{path}?player=runner#locations"'.encode() in page.data
+            player_page = client.get(path + "?player=runner")
+            assert b'aria-label="Round breakdown"' in player_page.data
+            assert b'<td class="num">1,239</td>' in player_page.data
+            assert guess in player_page.data
+
+
+def test_leaderboards_contributions_and_map_empty_states(spoilers):
+    _, _, runner, _, _, guest, historical, empty_map = spoilers
+    for path, daily, team in (("/leaderboards", 1931, 1931), (f"/days/{historical}/leaderboards", 500, 591)):
+        page = guest.get(path)
+        assert page.status_code == 200
+        assert all(heading in page.data for heading in (b"Daily individual", b"Daily team", b"Total individual"))
+        assert f'{daily:,}</a>'.encode() in page.data
+        team_points(page, "Red", team)
+        assert b"2,900</summary>" in page.data  # 1931 + 500 + 469, each floored on its own day.
+        assert b"round-pins" not in page.data and b"-79.65432" not in page.data
+        assert f'/days/{historical}?player=runner#locations'.encode() in page.data
+    board_page = guest.get(f"/days/{historical}")
+    details = re.search(rb"<summary>Red</summary>(.*?)</details>", board_page.data, re.S)[1]
+    assert all(value in details for value in (b"Runner", b"500</a>", b"Other", b"91</a>"))
+    empty = runner.get(f"/days/{empty_map}?player=runner")
+    assert b"no official locations" in empty.data
+    assert b"no guess locations" in empty.data
+    assert b"3,456</td>" in empty.data and b"round-pins" not in empty.data
+
+
+def test_profile_preferences_set_change_clear_and_reject_invalid(spoilers):
+    _, _, runner, _, _, guest, historical, _ = spoilers
+    assert guest.get("/profile").location.endswith("/connect")
+    assert guest.post("/profile", data={"csrf": csrf(guest, "/connect")}).status_code == 403
+    page = runner.get("/profile")
+    assert page.headers["Cache-Control"] == "no-store"
+    assert b"Intersex-inclusive Progress Pride" in page.data
+
+    def save(**fields):
+        return runner.post("/profile", data={"csrf": csrf(runner, "/profile"), **fields})
+
+    assert save(pronouns="they/them", flags=["rainbow", "intersex", "intersex"]).status_code == 303
+    page = runner.get("/profile")
+    assert b'value="they/them" selected' in page.data
+    assert b'value="intersex" checked' in page.data and b'value="rainbow" checked' in page.data
+    for path in ("/", f"/days/{historical}/leaderboards"):
+        public_page = guest.get(path).data
+        assert re.search(rb'Runner <span class="pronouns">they/them</span>\s+<img', public_page)
+        assert b"/static/flags/intersex.svg" in public_page
+    assert b'/static/flags/rainbow.svg' in runner.get("/?player=runner").data
+
+    for invalid in (dict(flags=["unknown"]), dict(custom_pronouns="a\x7fb"), dict(custom_pronouns="x" * 33)):
+        assert save(**invalid).status_code == 400
+        assert b'value="rainbow" checked' in runner.get("/profile").data
+    assert save(custom_pronouns="  ze/zir  ", flags=["queer"]).status_code == 303
+    changed = runner.get("/profile").data
+    assert b'value="ze/zir"' in changed and b'value="queer" checked' in changed
+    assert b'value="rainbow" checked' not in changed
+    assert save().status_code == 303
+    public_page = guest.get("/").data
+    assert b'ze/zir' not in public_page and b'/static/flags/queer.svg' not in public_page
+
+
+def test_same_token_fills_missing_locations_without_overwriting_and_replace_clears(setup_app):
+    items = [round_item("runner", 4695)]
+    app = create_app(fetch_rankings=lambda _: parse_rankings(items))
+    client = app.test_client()
+    client.post("/admin/login", data={"key": setup_app, "csrf": csrf(client)})
+    path = f"/days/{DATE}?player=runner"
+
+    def save(url=LINK):
+        return client.post("/admin/challenge", data={"day": DATE, "url": url, "csrf": csrf(client)})
+
+    assert save().status_code == 303
+    assert b"no official locations" in client.get(path).data
+    items[:] = [round_item("runner", 4695, lat=41.123456, guess=42.234567)]
+    save()
+    assert b"41.123456" in client.get(path).data
+    items[:] = [round_item("runner", 4695, lat=40.56789)]
+    items[0]["game"]["rounds"].append({"lat": 60.54321, "lng": 30.12345})
+    save()
+    page = client.get(path).data
+    assert b"41.123456" in page and b"60.54321" in page and b"40.56789" not in page
+    items[:] = [{"userId": "other", "playerName": "Other", "totalScore": 919}]
+    save(LINK + "2")
+    page = client.get(path).data
+    assert b"Other" in page and b"Runner" not in page and b"41.123456" not in page
+    with Session(app.extensions["scoreboard_db"]) as db:
+        assert db.scalars(select(DayLocation)).all() == []
+        assert db.scalars(select(ResultRound)).all() == []
+
+
+def test_startup_adds_pronouns_to_existing_players(setup_app):
+    engine = create_app().extensions["scoreboard_db"]
+    with engine.begin() as db:
+        db.exec_driver_sql("ALTER TABLE players DROP COLUMN pronouns")
+        db.exec_driver_sql("INSERT INTO players (user_id, display_name) VALUES ('runner', 'Runner')")
+    engine.dispose()
+    app = create_app()
+    with Session(app.extensions["scoreboard_db"]) as db:
+        player = db.get(Player, "runner")
+        assert player.display_name == "Runner" and player.pronouns is None
+
+
+def test_board_preview_links_to_full_daily_rankings(setup_app):
+    rankings = parse_rankings([
+        {"userId": f"runner-{index}", "playerName": f"Runner {index:02}", "totalScore": 2000 - index}
+        for index in range(1, 12)
+    ])
+    client = create_app(fetch_rankings=lambda _: rankings).test_client()
+    client.post("/admin/challenge", data={"day": DATE, "url": LINK}, headers={"X-Admin-Key": setup_app})
+    path = f"/days/{DATE}"
+    board_page = client.get(path)
+    assert b"Runner 10" in board_page.data and b"Runner 11" not in board_page.data
+    assert f'href="{path}/leaderboards#rankings-heading"'.encode() in board_page.data
+    full_page = client.get(path + "/leaderboards")
+    assert b"Runner 11" in full_page.data
+    assert f'href="{path}?player=runner-11#locations"'.encode() in full_page.data

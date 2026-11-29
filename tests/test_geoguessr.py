@@ -193,3 +193,46 @@ def test_profile_and_map_parsing():
             parse_profile(url)
     with pytest.raises(ValueError):
         parse_map_id(f"https://example.org/maps/{DEFAULT_MAP_ID}")
+
+
+def test_highscores_parses_optional_round_data_without_renumbering():
+    game = {
+        "roundCount": 5,
+        "rounds": [
+            {"lat": 23.112345, "lng": 109.75},
+            {"lat": float("nan"), "lng": 20},
+            {"lat": -90, "lng": 180},
+            {"lat": True, "lng": 10},
+            {"lat": 10, "lng": -180.1},
+        ],
+        "player": {
+            "id": "runner", "nick": "Runner", "totalScoreInPoints": 3259,
+            "guesses": [
+                {"lat": 24.99876, "lng": -104.25, "roundScore": {"amount": 1250}},
+                {"roundScoreInPoints": 2009},
+                {"lat": 0, "lng": 0},
+                {"lat": 91, "lng": 10, "roundScore": {"amount": True}},
+                {"lat": 0, "lng": 0, "roundScoreInPoints": 0, "timedOut": True},
+            ],
+        },
+    }
+    items = [
+        {"game": game},
+        {"game": {"player": {
+            "id": "timeout", "nick": "Timeout", "totalScoreInPoints": 0,
+            "guesses": [{"timedOut": True}],
+        }}},
+    ]
+    rows = GeoGuessr("fixture-cookie", http=FakeHTTP({"items": items})).fetch(CHALLENGE)
+    assert [(point.round_index, point.lat, point.lng) for point in rows.locations] == [
+        (1, 23.112345, 109.75), (3, -90.0, 180.0),
+    ]
+    assert len(rows) == 1
+    assert rows[0].score == 3259
+    assert [(round_.round_index, round_.score, round_.guess) for round_ in rows[0].rounds] == [
+        (1, 1250, geoguessr.Coordinates(1, 24.99876, -104.25)),
+        (2, 2009, None),
+        (3, None, geoguessr.Coordinates(3, 0.0, 0.0)),
+        (5, 0, None),
+    ]
+    assert geoguessr.parse_locations(items) == rows.locations
