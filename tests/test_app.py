@@ -1,21 +1,34 @@
 import re
 import secrets
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from mcsr_geoguessr.app import create_app
-from mcsr_geoguessr.geoguessr import ImportError as RankingsError, parse_rankings
-from mcsr_geoguessr.models import Day, Membership, Result, Team, User
+from mcsr_geoguessr.app import CONNECT_ATTEMPTS, DEFAULT_ORGANIZER_ID, create_app
+from mcsr_geoguessr.geoguessr import ImportError as RankingsError, parse_challenge, parse_rankings
+from mcsr_geoguessr.models import ConnectVerification, Day, Membership, Player, Result, Team, User
 from mcsr_geoguessr.scoring import team_day_score
 
 DATE = "2026-11-29"
 LINK = "https://www.geoguessr.com/challenge/sample"
 
 
+def unexpected_http(*args, **kwargs):
+    pytest.fail("Unexpected GeoGuessr HTTP request")
+
+
 @pytest.fixture
 def setup_app(monkeypatch, tmp_path):
+    monkeypatch.setattr("mcsr_geoguessr.app.load_dotenv", lambda: None)
+    monkeypatch.delenv("GEOGUESSR_ORGANIZER_ID", raising=False)
+    monkeypatch.delenv("GEOGUESSR_RANKINGS_CACHE_SECONDS", raising=False)
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+    monkeypatch.setattr("mcsr_geoguessr.geoguessr.requests.request", unexpected_http)
+    monkeypatch.setattr("mcsr_geoguessr.geoguessr.requests.get", unexpected_http)
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'test.db'}")
     monkeypatch.setenv("SEED_DEMO", "false")
     monkeypatch.setenv("GEOGUESSR_NCFA", "")
@@ -54,9 +67,9 @@ def test_no_admin_key(setup_app, monkeypatch):
     monkeypatch.setenv("ADMIN_KEY", "")
     client = create_app().test_client()
     assert client.get("/").status_code == 200
-    assert b"The admin key is not configured." in client.get("/admin").data
+    assert b"Emergency organizer login" not in client.get("/admin").data
     for route in ("login", "challenge", "teams", "memberships"):
-        assert client.post(f"/admin/{route}", headers={"X-Admin-Key": setup_app}).status_code == 503
+        assert client.post(f"/admin/{route}", headers={"X-Admin-Key": setup_app}).status_code == 403
 
 
 def test_login_and_csrf(setup_app):
@@ -167,14 +180,50 @@ def test_replacing_challenge_clears_previous_rankings(setup_app):
     assert b"No rankings yet" in page
 
 
-def signup(client, password, email="Runner@example.com", profile="runner"):
-    return client.post("/signup", data={
-        "email": email, "password": password, "profile": profile,
-        "csrf": csrf(client, "/signup"),
+@pytest.fixture
+def profiles(setup_app, monkeypatch):
+    profiles = {
+        "runner": {"nick": "Runner", "bio": None},
+        DEFAULT_ORGANIZER_ID: {"nick": "Organizer", "bio": None},
+    }
+
+    def get(url, **kwargs):
+        assert url.startswith("https://www.geoguessr.com/api/v3/profiles/profile/")
+        assert kwargs == {"timeout": 4, "allow_redirects": False}
+        profile_id = url.rsplit("/", 1)[-1]
+        if profile_id not in profiles:
+            return Mock(status_code=404)
+        profile = profiles[profile_id]
+        return Mock(status_code=200, json=Mock(return_value={
+            "user": {"id": profile_id, "nick": profile["nick"]},
+            "config": {"bio": profile["bio"]},
+        }))
+
+    monkeypatch.setattr("mcsr_geoguessr.geoguessr.requests.get", get)
+    return profiles
+
+
+def start_connect(client, profile="runner"):
+    return client.post("/connect", data={
+        "profile": profile, "csrf": csrf(client, "/connect"),
     }, follow_redirects=True)
 
 
-def test_demo_account_access_and_scoring(setup_app, monkeypatch):
+def verification_code(response):
+    return re.search(rb'aria-label="Verification code" value="([^"]+)"', response.data)[1].decode()
+
+
+def verify(client):
+    return client.post("/connect/verify", data={"csrf": csrf(client, "/connect")}, follow_redirects=True)
+
+
+def connect(client, profiles, profile_id="runner"):
+    code = verification_code(start_connect(client, f"https://geoguessr.com/user/{profile_id}/stats?tab=games"))
+    profiles[profile_id]["bio"] = {"text": f"Playing with MCSR. {code}"}
+    return verify(client)
+
+
+def test_demo_account_access_and_scoring(setup_app, profiles, monkeypatch):
     monkeypatch.setenv("SEED_DEMO", "1")
     demo_link = b'https://www.geoguessr.com/challenge/exampletoken'
 
@@ -184,36 +233,27 @@ def test_demo_account_access_and_scoring(setup_app, monkeypatch):
 
     app = create_app(fetch_rankings=fetch)
     organizer, runner, anonymous = (app.test_client() for _ in range(3))
-    password = secrets.token_urlsafe(16)
     assert demo_link not in anonymous.get("/").data
-    assert runner.post("/signup").status_code == 403
-    assert b"Access requested" in signup(
-        runner, password, profile="https://geoguessr.com/user/runner/stats?tab=games"
-    ).data
+    assert runner.post("/connect").status_code == 403
+    assert runner.post("/connect/verify").status_code == 403
+    assert b"Access requested" in connect(runner, profiles).data
     assert runner.post("/logout").status_code == 403
-    runner.post("/logout", data={"csrf": csrf(runner, "/request-access")})
-    assert runner.post("/login", data={"email": "runner@example.com", "password": password}).status_code == 403
-    result = runner.post("/login", data={
-        "email": "RUNNER@example.com", "password": password, "csrf": csrf(runner, "/login"),
-    }, follow_redirects=True)
-    assert b"Access requested" in result.data
     assert demo_link not in runner.get("/").data
 
     engine = app.extensions["scoreboard_db"]
     with Session(engine) as db:
         user = db.scalar(select(User))
-        assert (user.email, user.status, user.geoguessr_user_id) == ("runner@example.com", "pending", "runner")
-        assert user.password_hash != password
+        assert (user.status, user.geoguessr_user_id) == ("pending", "runner")
         user_id = user.id
     grant = f"/admin/users/{user_id}/grant"
     deny = f"/admin/users/{user_id}/deny"
     for action in (grant, deny):
         assert anonymous.post(action).status_code == 403
-        assert runner.post(action, data={"csrf": csrf(runner, "/")}).status_code == 403
+        assert runner.post(action, data={"csrf": csrf(runner, "/request-access")}).status_code == 403
 
     organizer.post("/admin/login", data={"key": setup_app, "csrf": csrf(organizer)})
     assert demo_link in organizer.get("/").data
-    assert b"runner@example.com" in organizer.get("/admin").data
+    assert b'Runner<br><span class="note">runner' in organizer.get("/admin").data
     assert organizer.post(grant).status_code == 403
     assert organizer.post(grant, data={"csrf": csrf(organizer)}).status_code == 303
     with Session(engine) as db:
@@ -234,12 +274,14 @@ def test_demo_account_access_and_scoring(setup_app, monkeypatch):
     page = runner.get("/").data
     assert b"Access denied" in page
     assert demo_link not in page
+    with Session(engine) as db:
+        assert db.get(Membership, "runner").team_id == original_team
 
 
-def test_grant_without_teams_then_assign(setup_app):
+def test_grant_without_teams_then_assign(setup_app, profiles):
     app = create_app()
     runner, organizer = app.test_client(), app.test_client()
-    signup(runner, secrets.token_urlsafe(16))
+    connect(runner, profiles)
     engine = app.extensions["scoreboard_db"]
     with Session(engine) as db:
         user_id = db.scalar(select(User.id))
@@ -258,23 +300,79 @@ def test_grant_without_teams_then_assign(setup_app):
         assert db.get(Membership, "runner").team_id == db.scalar(select(Team.id))
 
 
-def test_accounts_require_unique_casefolded_email_and_profile(setup_app):
+def test_reconnect_requires_fresh_proof_and_updates_nick(profiles):
     app = create_app()
-    password = secrets.token_urlsafe(16)
-    signup(app.test_client(), password)
-    assert b"That email is already registered." in signup(
-        app.test_client(), password, email="RUNNER@EXAMPLE.COM", profile="another"
-    ).data
-    assert b"That GeoGuessr account is already linked." in signup(
-        app.test_client(), password, email="other@example.com"
-    ).data
+    original, other = app.test_client(), app.test_client()
+    assert b"Access requested" in connect(original, profiles).data
+    with original.session_transaction() as state:
+        user_id = state["user_id"]
+        assert "connect_id" not in state
+    start_connect(other)
+    assert b"exact code was not found" in verify(other).data
+    with other.session_transaction() as state:
+        assert "user_id" not in state
+    profiles["runner"]["nick"] = "New nick"
+    assert b"Access requested" in connect(other, profiles).data
+    with other.session_transaction() as state:
+        assert state["user_id"] == user_id
+    with Session(app.extensions["scoreboard_db"]) as db:
+        assert db.scalars(select(User.id)).all() == [user_id]
+        assert db.get(Player, "runner").display_name == "New nick"
 
 
-def test_theme_and_public_access_without_keys(setup_app, monkeypatch):
-    monkeypatch.setenv("ADMIN_KEY", "")
+def test_verify_missing_expired_wrong_bio_and_attempt_limit(profiles, monkeypatch):
+    clock = 1000
+    monkeypatch.setattr("mcsr_geoguessr.app.time", lambda: clock)
     client = create_app().test_client()
-    signup(client, secrets.token_urlsafe(16))
-    for path in ("/", "/signup", "/login", "/request-access", "/admin"):
+    assert b"does not exist" in start_connect(client, "unknown").data
+    assert b"missing or expired" in verify(client).data
+    code = verification_code(start_connect(client))
+    assert b"exact code was not found" in verify(client).data
+    profiles["runner"]["bio"] = code + "-extra"
+    for _ in range(CONNECT_ATTEMPTS - 1):
+        assert b"exact code was not found" in verify(client).data
+    profiles["runner"]["bio"] = code
+    assert b"Too many verification attempts" in verify(client).data
+    with client.session_transaction() as state:
+        assert "user_id" not in state
+
+    code = verification_code(start_connect(client))
+    clock += 900
+    profiles["runner"]["bio"] = code
+    assert b"missing or expired" in verify(client).data
+    code = verification_code(start_connect(client))
+    profiles["runner"]["bio"] = code
+    assert b"Access requested" in verify(client).data
+
+
+def test_organizer_connect_without_emergency_key(profiles, monkeypatch):
+    monkeypatch.delenv("ADMIN_KEY")
+    monkeypatch.setenv("SEED_DEMO", "1")
+    app = create_app()
+    client = app.test_client()
+    page = connect(client, profiles, DEFAULT_ORGANIZER_ID)
+    assert b'href="https://www.geoguessr.com/challenge/exampletoken"' in page.data
+    assert b"remove the code" in page.data
+    with client.session_transaction() as state:
+        assert state["admin"] is True
+        user_id = state["user_id"]
+    with Session(app.extensions["scoreboard_db"]) as db:
+        assert db.get(User, user_id).status == "approved"
+        assert db.scalars(select(ConnectVerification)).all() == []
+    dashboard = client.get("/admin").data
+    assert b"Save and refresh rankings" in dashboard
+    assert b"Emergency organizer login" not in dashboard
+    assert client.post("/admin/teams").status_code == 403
+    assert client.post("/admin/teams", data={"name": "Gold", "csrf": csrf(client)}).status_code == 303
+
+
+def test_theme_and_public_access_without_keys(profiles, monkeypatch):
+    monkeypatch.delenv("ADMIN_KEY")
+    client = create_app().test_client()
+    connect(client, profiles)
+    for path in ("/signup", "/login"):
+        assert client.get(path).location == "/connect"
+    for path in ("/", "/connect", "/request-access", "/admin"):
         page = client.get(path).data
         head = page.split(b"</head>")[0]
         assert b'localStorage.getItem("theme")' in head
@@ -285,7 +383,7 @@ def test_theme_and_public_access_without_keys(setup_app, monkeypatch):
 
 
 def test_daily_creates_once_even_after_failed_refresh(setup_app, monkeypatch):
-    cookie = secrets.token_urlsafe(24)
+    cookie = "fixture-cookie"
     monkeypatch.setenv("GEOGUESSR_NCFA", cookie)
     for name in ("MAP_ID", "ROUNDS", "TIME_LIMIT", "FORBID_MOVING", "FORBID_ROTATING", "FORBID_ZOOMING"):
         monkeypatch.delenv(f"GEOGUESSR_{name}", raising=False)
@@ -331,13 +429,113 @@ def test_daily_creates_once_even_after_failed_refresh(setup_app, monkeypatch):
 def test_daily_missing_cookie_and_cli_exit_status(setup_app, monkeypatch, capsys):
     from mcsr_geoguessr.daily import main
 
-    client = create_app().test_client()
+    client = create_app(create_challenge=unexpected_http).test_client()
     client.post("/admin/login", data={"key": setup_app, "csrf": csrf(client)})
     response = client.post("/admin/daily/create", data={"csrf": csrf(client)}, follow_redirects=True)
     assert b"The GeoGuessr cookie is not configured." in response.data
-    assert client.get("/").status_code == 200
+    public = client.get("/")
+    assert public.status_code == 200
+    assert b"cookie" not in public.data
     assert main() == 0
     assert "Daily challenge skipped" in capsys.readouterr().out
     monkeypatch.setenv("DATABASE_URL", "invalid")
     assert main() != 0
     assert "Daily challenge failed" in capsys.readouterr().err
+
+
+
+def test_public_first_open_cache_expiry_and_forced_refresh(setup_app, monkeypatch):
+    monkeypatch.setenv("GEOGUESSR_NCFA", "fixture-cookie")
+    clock = 1000
+    monkeypatch.setattr("mcsr_geoguessr.app.monotonic", lambda: clock)
+    challenge = parse_challenge(LINK)
+    create = Mock(return_value=challenge)
+    fetch = Mock(return_value=parse_rankings([
+        {"userId": "runner", "playerName": "Runner", "totalScore": 12345},
+    ]))
+    app = create_app(fetch_rankings=fetch, create_challenge=create)
+    client = app.test_client()
+    assert client.get("/days/2000-01-01").status_code == 200
+    create.assert_not_called()
+    fetch.assert_not_called()
+    page = client.get("/")
+    assert page.status_code == 200
+    assert b"12,345" in page.data
+    assert LINK.encode() not in page.data
+    with Session(app.extensions["scoreboard_db"]) as db:
+        day = db.scalar(select(Day.date))
+    client.get(f"/days/{day}")
+    fetch.assert_called_once_with(challenge)
+
+    clock += 90
+    client.get("/")
+    assert fetch.call_count == 2
+    headers = {"X-Admin-Key": setup_app}
+    client.post("/admin/daily/refresh", headers=headers)
+    client.get("/")
+    assert fetch.call_count == 3
+    create.assert_called_once()
+
+
+def test_public_refresh_failure_preserves_data_and_reports_to_organizer(setup_app, monkeypatch):
+    monkeypatch.setenv("GEOGUESSR_NCFA", "fixture-cookie")
+    monkeypatch.setenv("SEED_DEMO", "1")
+    fetch = Mock(side_effect=RankingsError("GeoGuessr returned HTTP 503."))
+    client = create_app(fetch_rankings=fetch, create_challenge=unexpected_http).test_client()
+    page = client.get("/")
+    assert page.status_code == 200
+    assert b"24,810" in page.data
+    assert b"HTTP 503" not in page.data
+    assert b"HTTP 503" in client.get("/admin", headers={"X-Admin-Key": setup_app}).data
+
+
+
+def test_startup_migrates_legacy_accounts_and_requires_new_proof(profiles, monkeypatch):
+    monkeypatch.setenv("SEED_DEMO", "1")
+    first = create_app()
+    engine = first.extensions["scoreboard_db"]
+    with engine.begin() as db:
+        db.exec_driver_sql("DROP TABLE users")
+        db.exec_driver_sql("""
+            CREATE TABLE users (
+                id INTEGER PRIMARY KEY,
+                email VARCHAR(320) UNIQUE NOT NULL,
+                password_hash VARCHAR(255) NOT NULL,
+                geoguessr_user_id VARCHAR(255) UNIQUE NOT NULL REFERENCES players (user_id),
+                status VARCHAR(8) NOT NULL
+            )
+        """)
+        db.exec_driver_sql("INSERT INTO players VALUES ('runner', 'Old nick')")
+        db.exec_driver_sql(
+            "INSERT INTO users VALUES (12, 'legacy@example.test', 'unused', 'runner', 'approved')"
+        )
+    engine.dispose()
+
+    create_app().extensions["scoreboard_db"].dispose()
+    app = create_app()
+    client = app.test_client()
+    with client.session_transaction() as state:
+        state["user_id"] = 12
+    link = b'href="https://www.geoguessr.com/challenge/exampletoken"'
+    assert link not in client.get("/").data
+    assert client.get("/request-access").location == "/connect"
+    assert link in connect(client, profiles).data
+    with client.session_transaction() as state:
+        assert state["user_id"] == 12
+    profiles["second"] = {"nick": "Second runner", "bio": None}
+    assert b"Access requested" in connect(app.test_client(), profiles, "second").data
+
+
+def test_concurrent_first_opens_across_app_instances(setup_app, monkeypatch):
+    monkeypatch.setenv("GEOGUESSR_NCFA", "fixture-cookie")
+    create = Mock(return_value=parse_challenge(LINK))
+    apps = [create_app(fetch_rankings=lambda _: [], create_challenge=create) for _ in range(2)]
+    start = Barrier(2, timeout=5)
+
+    def open_board(app):
+        start.wait()
+        return app.test_client().get("/").status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(open_board, apps)) == [200, 200]
+    create.assert_called_once()

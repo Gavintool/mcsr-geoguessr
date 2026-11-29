@@ -57,6 +57,32 @@ def parse_profile(value: str) -> str:
     return match[1]
 
 
+def fetch_profile(profile_id):
+    try:
+        response = requests.get(
+            f"{BASE}/api/v3/profiles/profile/{profile_id}", timeout=4, allow_redirects=False,
+        )
+        if response.status_code == 404:
+            raise ImportError("That GeoGuessr profile does not exist.")
+        if response.status_code != 200:
+            raise ImportError(f"GeoGuessr profile lookup returned HTTP {response.status_code}.")
+        payload = response.json()
+    except (requests.RequestException, ValueError, UnicodeError):
+        raise ImportError("GeoGuessr profiles are temporarily unavailable.") from None
+
+    user = payload.get("user") if isinstance(payload, dict) else None
+    nick = user.get("nick") if isinstance(user, dict) else None
+    if not isinstance(nick, str) or not nick.strip() or len(nick) > 255 or "\x00" in nick:
+        raise ImportError("GeoGuessr returned an invalid profile.")
+    if user.get("id", user.get("userId")) != profile_id:
+        raise ImportError("GeoGuessr returned a different profile ID.")
+    config = payload.get("config")
+    bio = config.get("bio") if isinstance(config, dict) else None
+    if isinstance(bio, dict):
+        bio = bio.get("text")
+    return nick, bio if isinstance(bio, str) else ""
+
+
 def parse_map_id(value: str) -> str:
     error = ValueError("Enter a GeoGuessr map ID or HTTPS map URL.")
     if re.fullmatch(r"[a-fA-F0-9]{24}", value.strip()):

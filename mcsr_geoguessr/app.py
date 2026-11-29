@@ -6,22 +6,30 @@ import re
 import secrets
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from threading import Lock
+from time import monotonic, time
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import create_engine, delete, event, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from werkzeug.security import check_password_hash, generate_password_hash
 
 from .daily_service import update_daily
-from .geoguessr import DEFAULT_MAP_ID, GeoGuessr, ImportError as RankingsError
-from .geoguessr import parse_challenge, parse_map_id, parse_profile
-from .models import Base, Day, Membership, Player, Team, User, write_session
+from .geoguessr import BASE, DEFAULT_MAP_ID, GeoGuessr, ImportError as RankingsError
+from .geoguessr import fetch_profile, parse_challenge, parse_map_id, parse_profile
+from .models import (
+    Base, ConnectVerification, Day, Membership, Player, Team, User, migrate_users, write_session,
+)
 from .seed import seed_demo
 from .store import board, import_day
+
+
+DEFAULT_ORGANIZER_ID = "64804d254d58427977b51bf1"
+CONNECT_SECONDS = 15 * 60
+CONNECT_ATTEMPTS = 5
 
 
 def flag(name, default=False):
@@ -65,12 +73,19 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     app = Flask(__name__)
     admin_key = os.getenv("ADMIN_KEY", "")
     cookie = os.getenv("GEOGUESSR_NCFA", "")
+    organizer_id = parse_profile(os.getenv("GEOGUESSR_ORGANIZER_ID") or DEFAULT_ORGANIZER_ID)
+    cache_seconds = max(0, int(os.getenv("GEOGUESSR_RANKINGS_CACHE_SECONDS") or "90"))
+    rankings_lock = Lock()
+    refreshed = {}
+    daily_error = {}
     zone = ZoneInfo(os.getenv("DAY_TIMEZONE") or "America/New_York")
     url = database_url()
     sqlite = url.drivername == "sqlite"
     app.config.update(
-        SECRET_KEY=hmac.digest(admin_key.encode(), b"mcsr-session-v1", hashlib.sha256)
-        if admin_key else secrets.token_bytes(32),
+        SECRET_KEY=os.getenv("SECRET_KEY") or (
+            hmac.digest(admin_key.encode(), b"mcsr-session-v1", hashlib.sha256)
+            if admin_key else secrets.token_bytes(32)
+        ),
         SESSION_COOKIE_SECURE=os.getenv("RENDER") == "true",
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
@@ -78,7 +93,10 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
         GEOGUESSR_COOKIE_CONFIGURED=bool(cookie),
         MAX_CONTENT_LENGTH=32 * 1024,
     )
-    engine = create_engine(url, pool_pre_ping=True, hide_parameters=True)
+    engine = create_engine(
+        url, pool_pre_ping=True, hide_parameters=True,
+        connect_args={"timeout": 10} if sqlite else {},
+    )
     if sqlite:
         @event.listens_for(engine, "connect")
         def enforce_foreign_keys(connection, _):
@@ -86,11 +104,10 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
 
     app.extensions["scoreboard_db"] = engine
     geoguessr = GeoGuessr(cookie, flag("GEOGUESSR_TIMEOUT_PLAY"))
+    can_refresh = bool(cookie) or fetch_rankings is not None
     fetch_rankings = fetch_rankings or geoguessr.fetch
 
     def create_from_config():
-        if not cookie:
-            raise RankingsError("The GeoGuessr cookie is not configured.")
         try:
             rounds = int(os.getenv("GEOGUESSR_ROUNDS") or "10")
             time_limit = int(os.getenv("GEOGUESSR_TIME_LIMIT") or "30")
@@ -111,10 +128,39 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     def today():
         return datetime.now(zone).date()
 
+    def create_today_challenge():
+        if not cookie:
+            raise RankingsError("The GeoGuessr cookie is not configured.")
+        return (create_challenge or create_from_config)()
+
+    def mark_refreshed(day, token):
+        refreshed[day] = (token, monotonic() + cache_seconds)
+
+    def refresh_daily(day, *, create, cached=False):
+        if cached:
+            with Session(engine) as db:
+                entry = db.get(Day, day)
+                token = entry.challenge_token if entry else None
+            cached_token, expires = refreshed.get(day, (None, 0))
+            if (not token and not create) or (
+                token and cached_token == token and monotonic() < expires
+            ):
+                return
+        refreshed.clear()
+        daily_error.clear()
+        try:
+            message = update_daily(
+                engine, day, create_today_challenge, fetch_rankings, create=create,
+                on_refreshed=lambda token: mark_refreshed(day, token),
+            )
+        except (ValueError, RankingsError) as error:
+            daily_error[day] = str(error)
+            raise
+        return message
+
     def daily(*, create=True):
-        return update_daily(
-            engine, today(), create_challenge or create_from_config, fetch_rankings, create=create
-        )
+        with rankings_lock:
+            return refresh_daily(today(), create=create)
 
     app.extensions["update_daily"] = daily
 
@@ -122,6 +168,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     try:
         with write_session(engine) as db:
             Base.metadata.create_all(db.connection())
+            migrate_users(db.connection())
             if seed_enabled:
                 seed_demo(db, today())
     except Exception:
@@ -136,34 +183,51 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     def health():
         return "ok\n", 200
 
+    def connected_user(db):
+        # Sessions issued by the former email login do not prove profile control.
+        if session.get("geoguessr_verified") and "user_id" in session:
+            return db.get(User, session["user_id"])
+        return None
+
     @app.get("/")
     @app.get("/days/<day>")
     def public(day=None):
         try:
-            current_day = today() if day is None else iso_day(day)
+            board_today = today()
+            current_day = board_today if day is None else iso_day(day)
         except ValueError:
             abort(404)
+        if (
+            current_day == board_today and can_refresh and rankings_lock.acquire(blocking=False)
+        ):
+            try:
+                refresh_daily(current_day, create=bool(cookie), cached=True)
+            except (ValueError, RankingsError):
+                pass
+            finally:
+                rankings_lock.release()
         with Session(engine) as db:
             entry = db.get(Day, current_day)
             teams, rankings = board(db, current_day)
             return render_template(
                 "public.html", day=current_day, entry=entry, teams=teams, rankings=rankings,
-                viewer=db.get(User, session["user_id"]) if "user_id" in session else None,
-                organizer=bool(admin_key and session.get("admin")),
+                viewer=connected_user(db),
+                organizer=bool(session.get("admin")),
             )
 
     @app.after_request
     def protect_private_cache(response):
         if request.endpoint == "public" or request.path.startswith("/admin") or (
-            request.endpoint in {"signup", "user_login", "request_access", "logout"}
+            request.endpoint in {"connect", "verify_connect", "request_access", "logout"}
         ):
             response.headers["Cache-Control"] = "no-store"
         return response
 
     def header_auth():
         scheme, _, key = request.headers.get("Authorization", "").partition(" ")
-        return matches(request.headers.get("X-Admin-Key"), admin_key) or (
-            scheme.lower() == "bearer" and matches(key, admin_key)
+        return bool(admin_key) and (
+            matches(request.headers.get("X-Admin-Key"), admin_key)
+            or (scheme.lower() == "bearer" and matches(key, admin_key))
         )
 
     def csrf_token():
@@ -172,8 +236,6 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
         return session["csrf"]
 
     def require_admin():
-        if not admin_key:
-            abort(503, "The admin key is not configured.")
         if header_auth():
             return
         if not session.get("admin"):
@@ -188,71 +250,111 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     def form_helpers():
         return {"csrf_token": csrf_token}
 
-    def sign_in(user_id):
+    @app.route("/signup", methods=["GET", "POST"])
+    @app.route("/login", methods=["GET", "POST"])
+    def legacy_login():
+        if request.method == "POST":
+            require_csrf()
+        return redirect(url_for("connect"), code=303)
+
+    @app.route("/connect", methods=["GET", "POST"])
+    def connect():
+        verification_id = session.get("connect_id")
+        if request.method == "POST":
+            require_csrf()
+            profile = request.form.get("profile", "")
+            try:
+                profile_id = parse_profile(profile)
+                fetch_profile(profile_id)
+            except (ValueError, RankingsError) as error:
+                flash(str(error))
+                return redirect(url_for("connect"), code=303)
+            now = int(time())
+            new_id = secrets.token_urlsafe(32)
+            with write_session(engine) as db:
+                db.execute(delete(ConnectVerification).where(
+                    (ConnectVerification.expires_at <= now)
+                    | (ConnectVerification.session_id == verification_id)
+                ))
+                db.add(ConnectVerification(
+                    session_id=new_id, profile_id=profile_id,
+                    code="mcsr-" + secrets.token_urlsafe(16),
+                    expires_at=now + CONNECT_SECONDS, attempts=0,
+                ))
+            session["connect_id"] = new_id
+            return redirect(url_for("connect"), code=303)
+
+        with Session(engine) as db:
+            verification = db.get(ConnectVerification, verification_id) if verification_id else None
+            if verification and (verification.expires_at <= time()
+                                 or verification.attempts >= CONNECT_ATTEMPTS):
+                verification = None
+            return render_template("connect.html", verification=verification, base=BASE)
+
+    @app.post("/connect/verify")
+    def verify_connect():
+        require_csrf()
+        verification_id = session.get("connect_id")
+        with write_session(engine) as db:
+            verification = db.get(ConnectVerification, verification_id) if verification_id else None
+            if not verification or verification.expires_at <= time():
+                flash("Your verification code is missing or expired. Start again for a new code.")
+                return redirect(url_for("connect"), code=303)
+            if verification.attempts >= CONNECT_ATTEMPTS:
+                flash("Too many verification attempts. Start again for a new code.")
+                return redirect(url_for("connect"), code=303)
+            verification.attempts += 1
+            last_attempt = verification.attempts == CONNECT_ATTEMPTS
+            profile_id, code = verification.profile_id, verification.code
+        try:
+            nick, bio = fetch_profile(profile_id)
+        except RankingsError as error:
+            flash(str(error))
+            return redirect(url_for("connect"), code=303)
+        if not re.search(r"(?<![\w-])" + re.escape(code) + r"(?![\w-])", bio):
+            flash(
+                "The exact code was not found in your GeoGuessr bio. Start again for a new code."
+                if last_attempt else
+                "The exact code was not found in your GeoGuessr bio. Save it there and try again."
+            )
+            return redirect(url_for("connect"), code=303)
+
+        with write_session(engine) as db:
+            verification = db.get(ConnectVerification, verification_id)
+            if not verification or verification.expires_at <= time():
+                flash("Your verification code is missing or expired. Start again for a new code.")
+                return redirect(url_for("connect"), code=303)
+            db.delete(verification)
+            player = db.get(Player, profile_id)
+            if player is None:
+                player = Player(user_id=profile_id)
+                db.add(player)
+            player.display_name = nick
+            db.flush()
+            user = db.scalar(select(User).where(User.geoguessr_user_id == profile_id))
+            if user is None:
+                user = User(geoguessr_user_id=profile_id, status="pending")
+                db.add(user)
+            organizer = profile_id == organizer_id
+            if organizer:
+                user.status = "approved"
+            db.flush()
+            user_id, approved = user.id, user.status == "approved"
         session.clear()
         session.permanent = True
         session["user_id"] = user_id
-
-    @app.route("/signup", methods=["GET", "POST"])
-    def signup():
-        email = ""
-        profile = ""
-        if request.method == "POST":
-            require_csrf()
-            email = request.form.get("email", "").strip().casefold()
-            password = request.form.get("password", "")
-            profile = request.form.get("profile", "")
-            try:
-                local, _, _ = email.partition("@")
-                if (len(email) > 320 or len(local) > 64 or
-                        not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or
-                        any(ord(char) < 32 or ord(char) == 127 for char in email)):
-                    raise ValueError("Enter a valid email address.")
-                if not 8 <= len(password) <= 256:
-                    raise ValueError("Use a password between 8 and 256 characters.")
-                profile_id = parse_profile(profile)
-                password_hash = generate_password_hash(password)
-                with write_session(engine) as db:
-                    if db.scalar(select(User.id).where(User.email == email)) is not None:
-                        raise ValueError("That email is already registered.")
-                    if db.scalar(select(User.id).where(User.geoguessr_user_id == profile_id)) is not None:
-                        raise ValueError("That GeoGuessr account is already linked.")
-                    if db.get(Player, profile_id) is None:
-                        db.add(Player(user_id=profile_id, display_name=local))
-                        db.flush()
-                    user = User(email=email, password_hash=password_hash, geoguessr_user_id=profile_id)
-                    db.add(user)
-                    db.flush()
-                    user_id = user.id
-                sign_in(user_id)
-                return redirect(url_for("request_access"), code=303)
-            except ValueError as error:
-                flash(str(error))
-        return render_template("auth.html", signup=True, email=email, profile=profile)
-
-    @app.route("/login", methods=["GET", "POST"])
-    def user_login():
-        email = ""
-        if request.method == "POST":
-            require_csrf()
-            email = request.form.get("email", "").strip().casefold()
-            password = request.form.get("password", "")
-            if len(email) <= 320 and "\x00" not in email and len(password) <= 256:
-                with Session(engine) as db:
-                    user = db.scalar(select(User).where(User.email == email))
-                    if user and check_password_hash(user.password_hash, password):
-                        sign_in(user.id)
-                        endpoint = "public" if user.status == "approved" else "request_access"
-                        return redirect(url_for(endpoint), code=303)
-            flash("Incorrect email or password.")
-        return render_template("auth.html", signup=False, email=email)
+        session["geoguessr_verified"] = True
+        if organizer:
+            session["admin"] = True
+        flash("GeoGuessr connected. You can remove the code from your bio.")
+        return redirect(url_for("public" if approved else "request_access"), code=303)
 
     @app.get("/request-access")
     def request_access():
         with Session(engine) as db:
-            viewer = db.get(User, session["user_id"]) if "user_id" in session else None
+            viewer = connected_user(db)
             if viewer is None:
-                return redirect(url_for("signup"))
+                return redirect(url_for("connect"))
             return render_template("access.html", viewer=viewer)
 
     @app.post("/logout")
@@ -264,12 +366,12 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     @app.get("/admin")
     def admin():
         configured = bool(admin_key)
-        logged_in = configured and (session.get("admin") or header_auth())
+        logged_in = session.get("admin") or header_auth()
         context = {
             "configured": configured,
             "logged_in": logged_in,
-            "organizer": bool(configured and session.get("admin")),
-            "csrf": csrf_token() if configured else "",
+            "organizer": bool(session.get("admin")),
+            "csrf": csrf_token() if configured or logged_in else "",
         }
         if logged_in:
             with Session(engine) as db:
@@ -277,12 +379,14 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                 context.update(
                     day=day,
                     entry=db.get(Day, day),
+                    daily_error=daily_error.get(day),
                     teams=db.scalars(select(Team).order_by(Team.name_key)).all(),
                     users=db.execute(
-                        select(User, Team.name)
+                        select(User, Player.display_name, Team.name)
+                        .join(Player, Player.user_id == User.geoguessr_user_id)
                         .outerjoin(Membership, Membership.player_id == User.geoguessr_user_id)
                         .outerjoin(Team, Team.id == Membership.team_id)
-                        .order_by(User.email)
+                        .order_by(Player.display_name, User.geoguessr_user_id)
                     ).all(),
                     cookie_configured=bool(cookie),
                     players=db.execute(
@@ -296,7 +400,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     @app.post("/admin/login")
     def login():
         if not admin_key:
-            abort(503, "The admin key is not configured.")
+            abort(403, "Emergency organizer login is unavailable.")
         require_csrf()
         if not matches(request.form.get("key"), admin_key):
             flash("Incorrect admin key.")
@@ -351,9 +455,13 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             except ValueError:
                 raise ValueError("Enter a date in YYYY-MM-DD format.") from None
             challenge = parse_challenge(request.form.get("url", ""))
-            rankings = fetch_rankings(challenge)
-            with write_session(engine) as db:
-                import_day(db, day, challenge, rankings)
+            with rankings_lock:
+                rankings = fetch_rankings(challenge)
+                with write_session(engine) as db:
+                    import_day(db, day, challenge, rankings)
+                if day == today():
+                    daily_error.pop(day, None)
+                    mark_refreshed(day, challenge.token)
             flash(f"Rankings refreshed for {day.isoformat()}." if rankings else
                   f"Challenge saved for {day.isoformat()}. GeoGuessr returned no rankings.")
         except (ValueError, RankingsError) as error:

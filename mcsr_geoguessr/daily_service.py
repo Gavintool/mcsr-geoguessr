@@ -3,7 +3,7 @@ from .models import Day, write_session
 from .store import import_day
 
 
-def update_daily(engine, day, create_challenge, fetch_rankings, *, create=True):
+def update_daily(engine, day, create_challenge, fetch_rankings, *, create=True, on_refreshed=None):
     with write_session(engine) as db:
         entry = db.get(Day, day)
         if entry and entry.challenge_token:
@@ -24,6 +24,8 @@ def update_daily(engine, day, create_challenge, fetch_rankings, *, create=True):
         if entry is None or entry.challenge_token != challenge.token:
             raise RankingsError("The challenge changed during refresh. Refresh rankings again.")
         import_day(db, day, challenge, rankings)
+    if on_refreshed:
+        on_refreshed(challenge.token)
     if rankings:
         return f"Rankings refreshed for {day.isoformat()}."
     return f"Challenge saved for {day.isoformat()}. GeoGuessr returned no rankings."

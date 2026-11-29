@@ -18,9 +18,13 @@ Open [Today](http://127.0.0.1:5000/) or use `/days/YYYY-MM-DD` for a particular 
 
 ## Accounts and organizer access
 
-Choose **Request access** to sign up with an email, password, and GeoGuessr profile URL or user ID. Signup puts the account in the organizer’s review queue. The board shows the challenge link after approval. The access page shows the current request status, and a denial revokes link access.
+Choose **Connect GeoGuessr** and enter your profile URL or user ID. Open your GeoGuessr profile, add the Personal Bio widget if needed, and save the code from the connect page in your bio. Return within 15 minutes and choose **Verify bio**. You can remove the code after verification. Reconnecting requires a fresh code and keeps your access status.
 
-Gavin signs in at [Organizer](http://127.0.0.1:5000/admin) with the value of `ADMIN_KEY`. Create teams before reviewing requests if you want assignment to happen on approval. **Grant** assigns a player without a membership to a randomly selected existing team. When there are no teams, approval still grants challenge access and leaves the account unassigned. After a team exists, use **Grant** again or assign the player manually. Existing team assignments are kept on repeated approval. Denial changes challenge access and preserves the current membership. Team edits apply across dates because scoring uses current membership. HTTP clients can authenticate using `X-Admin-Key` or `Authorization: Bearer …`.
+New players enter the organizer’s review queue. The request-access page shows your status, and the board reveals the challenge link after approval.
+
+The organizer connects with [GeoGuessr account `64804d254d58427977b51bf1`](https://www.geoguessr.com/user/64804d254d58427977b51bf1). The verified account automatically gets challenge access and the organizer dashboard. If `ADMIN_KEY` is configured, **Emergency organizer login** is available on `/admin`. HTTP clients can also use `X-Admin-Key` or `Authorization: Bearer …` with that key.
+
+**Grant** assigns an unassigned player to a randomly selected existing team. If there are no teams, the player is approved and stays unassigned. After a team exists, grant again or assign the player manually. Repeated approval keeps existing assignments, and denial revokes challenge access while preserving membership. Team edits apply across dates because scoring uses current membership.
 
 All pages start in light mode. Use **Light** or **Dark** in the footer to save a preference in that browser.
 
@@ -33,15 +37,20 @@ Verification sources:
 - The Liquipedia GeoGuessr wiki API wikitext for **A Rainbolt World** lists the official URL as `maplink`, credits slashP, and lists 110K+ locations. [Liquipedia wiki API](https://liquipedia.net/geoguessr/api.php?action=parse&page=A_Rainbolt_World&prop=wikitext&format=json)
 - GeoGuessr’s public map endpoint returned the same ID, name, and creator nick, with `published: true` and `coordinateCount: "100K+"`. [GeoGuessr map API](https://www.geoguessr.com/api/maps/65c86935d327035509fd616f)
 
-Run `python -m mcsr_geoguessr.daily` to create today’s challenge if the date has no token and then import highscores. Render runs this command hourly at minute 0 UTC. The app uses `DAY_TIMEZONE` for the calendar date, so the same schedule works across daylight saving changes. Cron and organizer actions share the same database lock. A saved token survives a failed rankings refresh; subsequent runs reuse it. A missing cookie prints a skip message and exits successfully. Other failures exit nonzero.
+Opening today’s board at `/` or its dated URL creates a challenge if the day has no token and `GEOGUESSR_NCFA` is configured. It then imports rankings. With a saved token, the board refreshes rankings at most once per cache window per web process after a successful refresh. The window defaults to 90 seconds and is keyed by date and token. Historical boards display saved results. If a GeoGuessr request fails, the board keeps showing saved data and the organizer dashboard shows the error.
 
-In **Organizer**, use **Create today’s challenge** if it’s missing or **Refresh rankings** once it exists. **Save a challenge by date** still supports manually attaching an existing challenge or results URL to a date.
+In **Organizer**, use **Create today’s challenge** if it’s missing or **Refresh rankings** once it exists. These actions bypass the cache. **Save a challenge by date** supports attaching an existing challenge or results URL to a date.
+
+For an optional manual run, use `.venv/bin/python -m mcsr_geoguessr.daily`. It uses the same creation lock and refresh path. A saved token survives a failed rankings refresh, so a retry reuses it. Without a configured cookie the command prints a skip message and exits successfully. Other failures exit nonzero.
 
 ## Environment
 
 | Variable | Behavior |
 | --- | --- |
-| `ADMIN_KEY` | Shared organizer key. Use a long random value in production. Session signing is derived from it, so rotation invalidates existing sessions. An unset value disables admin writes. |
+| `GEOGUESSR_ORGANIZER_ID` | Optional override for the organizer’s GeoGuessr user ID. Defaults to `64804d254d58427977b51bf1`. |
+| `ADMIN_KEY` | Optional emergency organizer login and header-key authentication. |
+| `SECRET_KEY` | Optional stable session signing key. If unset, the app derives the signing key from `ADMIN_KEY` when configured and otherwise generates a development key at startup. Set a stable signing key for sessions that must survive restarts or work across processes. |
+| `GEOGUESSR_RANKINGS_CACHE_SECONDS` | Successful on-view rankings refresh cache in seconds. Defaults to `90`. Set to `0` to refresh on every eligible visit. |
 | `GEOGUESSR_NCFA` | Value of the GeoGuessr `_ncfa` cookie. Keep it server-side. A missing value disables live creation and refresh. |
 | `DATABASE_URL` | Defaults to `sqlite:///./data/app.db`. Render supplies its Postgres connection string. |
 | `DAY_TIMEZONE` | IANA timezone used to determine today's date. Defaults to `America/New_York`. |
@@ -62,7 +71,7 @@ A successful refresh upserts scores and placements by day and player. Replacing 
 
 When `GEOGUESSR_TIMEOUT_PLAY=true` and the first rankings fetch is empty, the server can start the challenge using the configured GeoGuessr account, submit timeout guesses, and fetch rankings again. This records a run on the cookie account. The loop has a ten-round cap and shares the import's request time budget. Entries whose guess data shows a timeout in every round are filtered out. [Reference bot implementation](https://github.com/ldcWV/daily-geoguessr-bot/blob/main/browser_side.py)
 
-The demo seeder passes its bundled fixture through the ranking parser and import store without calling GeoGuessr. It seeds an illustrative token for that day, which the daily job treats as an existing challenge. Tests use a separate empty database to exercise creation.
+The demo seeder passes its bundled fixture through the ranking parser and import store without calling GeoGuessr. It seeds an illustrative token for that day, which the daily update path treats as an existing challenge. Tests use a separate empty database to exercise creation.
 
 ## Tests and deployment
 
@@ -72,4 +81,6 @@ The demo seeder passes its bundled fixture through the ranking parser and import
 
 The tests use temporary SQLite databases, synthetic credentials, and mocked GeoGuessr responses. They cover URL validation, daily retries, pagination, timeout play, access review and visibility, CSRF, team scoring, and the appearance control.
 
-Tables are created idempotently on startup. Future schema changes require migrations for existing databases. `render.yaml` retains the existing `mcsr-geoguessr` web service and `mcsr-geoguessr-db` database, and adds the hourly `mcsr-geoguessr-daily` cron. Both services use the same Postgres database. Set `ADMIN_KEY` on the web service and `GEOGUESSR_NCFA` on both services in Render. The public board, signup, and pending pages work before either secret is set. [Render Blueprint](render.yaml)
+Startup creates tables and migrates existing SQLite and PostgreSQL user tables to GeoGuessr identity while preserving account IDs and access status. Players who previously signed in with email must verify their GeoGuessr profiles.
+
+`render.yaml` defines the `mcsr-geoguessr` web service and `mcsr-geoguessr-db` PostgreSQL database. The Blueprint has no hourly cron. Configure `GEOGUESSR_NCFA` on the web service for live challenge creation and rankings. Public boards and profile verification work without it. [Render Blueprint](render.yaml)

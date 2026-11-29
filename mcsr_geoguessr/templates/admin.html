@@ -3,24 +3,28 @@
 {% block page_class %}organizer{% endblock %}
 {% block heading %}<h1>Organizer</h1>{% endblock %}
 {% macro form_token() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
-{% macro review_button(user, action, label) %}
+{% macro review_button(user, nick, action, label) %}
   <form class="inline" method="post" action="{{ url_for('review_access', user_id=user.id, action=action) }}">
     {{ form_token() }}
-    <button type="submit" aria-label="{{ label }} for {{ user.email }}">{{ label }}</button>
+    <button type="submit" aria-label="{{ label }} for {{ nick }}">{{ label }}</button>
   </form>
 {% endmacro %}
 {% block content %}
-  {% if not configured %}
-    <p class="note">The admin key is not configured.</p>
-  {% elif not logged_in %}
-    <form method="post" action="{{ url_for('login') }}">
-      {{ form_token() }}
-      <div class="row">
-        <label for="key">Admin key</label>
-        <input type="password" id="key" name="key" autocomplete="current-password" required>
-      </div>
-      <button type="submit">Log in</button>
-    </form>
+  {% if not logged_in %}
+    <p><a href="{{ url_for('connect') }}">Connect GeoGuessr</a> with the organizer’s account to manage the board.</p>
+    {% if configured %}
+      <details class="emergency-login">
+        <summary>Emergency organizer login</summary>
+        <form method="post" action="{{ url_for('login') }}">
+          {{ form_token() }}
+          <div class="row">
+            <label for="key">Admin key</label>
+            <input type="password" id="key" name="key" autocomplete="current-password" required>
+          </div>
+          <button type="submit">Log in</button>
+        </form>
+      </details>
+    {% endif %}
   {% else %}
     <section>
       <h2>Today’s challenge</h2>
@@ -29,7 +33,8 @@
       {% else %}
         <p class="note">No challenge saved for today.</p>
       {% endif %}
-      {% if not cookie_configured %}<p class="note">The GeoGuessr cookie is not configured.</p>{% endif %}
+      {% if not cookie_configured and not daily_error %}<p class="note">The GeoGuessr cookie is not configured.</p>{% endif %}
+      {% if daily_error and daily_error not in messages %}<p class="note">Daily update failed. {{ daily_error }}</p>{% endif %}
       <div class="form-actions">
         {% if not entry or not entry.challenge_token %}
           <form method="post" action="{{ url_for('manage_daily', action='create') }}">
@@ -48,12 +53,12 @@
     <section>
       <h2>Pending access requests</h2>
       <ul class="requests">
-        {% for user, team in users if user.status == "pending" %}
+        {% for user, nick, team in users if user.status == "pending" %}
           <li>
-            <div>{{ user.email }}<br><span class="note">{{ user.geoguessr_user_id }}</span></div>
+            <div>{{ nick }}<br><span class="note">{{ user.geoguessr_user_id }}</span></div>
             <div class="form-actions">
-              {{ review_button(user, 'grant', 'Grant') }}
-              {{ review_button(user, 'deny', 'Deny') }}
+              {{ review_button(user, nick, 'grant', 'Grant') }}
+              {{ review_button(user, nick, 'deny', 'Deny') }}
             </div>
           </li>
         {% else %}
@@ -65,18 +70,18 @@
     <section>
       <h2>Accounts</h2>
       <table>
-        <thead><tr><th scope="col">Email / GeoGuessr ID</th><th scope="col">Access</th><th scope="col">Team</th><th scope="col">Review</th></tr></thead>
+        <thead><tr><th scope="col">GeoGuessr account</th><th scope="col">Access</th><th scope="col">Team</th><th scope="col">Review</th></tr></thead>
         <tbody>
-          {% for user, team in users %}
+          {% for user, nick, team in users %}
             <tr>
-              <td>{{ user.email }}<br><span class="note">{{ user.geoguessr_user_id }}</span></td>
+              <td>{{ nick }}<br><span class="note">{{ user.geoguessr_user_id }}</span></td>
               <td>{{ user.status | capitalize }}</td>
               <td>{{ team or 'Unassigned' }}</td>
               <td>
                 {% if user.status == "denied" or (user.status == "approved" and not team) %}
-                  {{ review_button(user, 'grant', 'Grant') }}
+                  {{ review_button(user, nick, 'grant', 'Grant') }}
                 {% endif %}
-                {% if user.status == "approved" %}{{ review_button(user, 'deny', 'Deny') }}{% endif %}
+                {% if user.status == "approved" %}{{ review_button(user, nick, 'deny', 'Deny') }}{% endif %}
               </td>
             </tr>
           {% else %}

@@ -35,12 +35,12 @@ a:hover { color: var(--accent); }
 .page {
   max-width: 44rem;
   margin: 0 auto;
-  padding: 3.25rem 1.5rem 5rem;
+  padding: clamp(2rem, 6vw, 3.5rem) 1.5rem 4rem;
 }
 .masthead {
   border-bottom: 1px solid var(--ink);
   padding-bottom: 1.15rem;
-  margin-bottom: 2.25rem;
+  margin-bottom: 1.8rem;
 }
 .kicker {
   font-size: 0.72rem;
@@ -53,7 +53,7 @@ a:hover { color: var(--accent); }
 h1 {
   font-family: "Source Serif 4", "Iowan Old Style", "Palatino Linotype", Palatino, serif;
   font-weight: 400;
-  font-size: 2.35rem;
+  font-size: clamp(2rem, 5vw, 2.65rem);
   line-height: 1.15;
   letter-spacing: -0.02em;
   margin: 0;
@@ -71,7 +71,6 @@ h1 {
   margin: 0 0 2.75rem;
 }
 @media (max-width: 640px) {
-  h1 { font-size: 1.9rem; }
   .slots { grid-template-columns: 1fr; }
 }
 .slot dt {
@@ -123,6 +122,11 @@ td.place { width: 2.2rem; color: var(--muted); }
 tbody tr:last-child td { border-bottom: 1px solid var(--ink); }
 .unmapped { color: var(--muted); }
 footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.7rem 1.5rem;
   margin-top: 3rem;
   border-top: 1px solid var(--rule);
   padding-top: 0.9rem;
@@ -132,7 +136,7 @@ footer {
 footer a { color: var(--muted); }
 
 label { display: block; font-size: 0.72rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); font-weight: 500; margin: 0 0 0.35rem; }
-input[type="text"], input[type="email"], input[type="password"], input[type="date"], input[type="url"], select {
+input[type="text"], input[type="password"], input[type="date"], input[type="url"], select {
   width: 100%;
   font: inherit;
   background: transparent;
@@ -141,7 +145,6 @@ input[type="text"], input[type="email"], input[type="password"], input[type="dat
   border-radius: 0;
   padding: 0.35rem 0;
   color: var(--ink);
-  outline: none;
 }
 input:focus, select:focus { border-bottom-color: var(--accent); }
 .row { margin-bottom: 1.1rem; }
@@ -157,7 +160,6 @@ button, .button {
 button:hover, .button:hover { background: var(--ink); color: var(--paper); }
 .flash { margin: 0 0 1.5rem; color: var(--accent); }
 .note { color: var(--muted); font-size: 0.92rem; }
-.organizer h1 { font-size: 2.15rem; }
 .assignment { display: flex; align-items: baseline; gap: 0.65rem; }
 .assignment select { width: auto; flex: 1; min-width: 0; }
 .assignment button { flex: 0 0 auto; white-space: nowrap; }
@@ -170,8 +172,10 @@ footer nav, .form-actions {
   align-items: baseline;
   gap: 0.5rem 0.9rem;
 }
-.appearance { margin-top: 0.5rem; }
-.appearance span:first-child { margin-right: 0.35rem; }
+.appearance:not([hidden]) { display: flex; align-items: baseline; gap: 0.6rem; }
+.appearance span { font-size: 0.78rem; }
+.appearance .text-button { text-decoration: none; border-bottom: 1px solid transparent; }
+.appearance .text-button[aria-pressed="true"] { border-bottom-color: currentColor; }
 .inline { display: inline; }
 .text-button {
   color: var(--muted);
@@ -185,5 +189,20 @@ footer nav, .form-actions {
 .text-button:hover, .text-button[aria-pressed="true"]:hover { background: transparent; color: var(--accent); }
 .challenge-url, .requests { overflow-wrap: anywhere; }
 .requests { list-style: none; padding: 0; margin: 0; }
-.requests li { padding: 0.65rem 0; border-bottom: 1px solid var(--rule); }
-.requests .form-actions { margin-top: 0.35rem; }
+.requests li {
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--rule);
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  flex-wrap: wrap;
+}
+
+:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; }
+.connect-steps { margin: 0 0 1.2rem; padding-left: 1.3rem; max-width: 34rem; }
+.connect-steps li + li { margin-top: 0.7rem; }
+input.verification-code { display: block; max-width: 19rem; margin-top: 0.25rem; font-family: monospace; }
+.restart-connect, .emergency-login { margin-top: 1.7rem; padding-top: 0.9rem; border-top: 1px solid var(--rule); }
+.emergency-login summary { color: var(--muted); cursor: pointer; }
+.emergency-login form { margin-top: 0.9rem; max-width: 22rem; }

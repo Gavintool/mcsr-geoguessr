@@ -20,7 +20,8 @@
       <p class="kicker">MCSR × GeoGuessr</p>
       {% block heading %}{% endblock %}
     </header>
-    {% for message in get_flashed_messages() %}
+    {% set messages = get_flashed_messages() %}
+    {% for message in messages %}
       <p class="flash" role="status">{{ message }}</p>
     {% endfor %}
     {% block content %}{% endblock %}
@@ -29,7 +30,6 @@
       <div class="appearance" role="group" aria-label="Appearance" hidden>
         <span>Appearance</span>
         <button class="text-button" type="button" data-appearance="light" aria-pressed="true">Light</button>
-        <span aria-hidden="true">·</span>
         <button class="text-button" type="button" data-appearance="dark" aria-pressed="false">Dark</button>
       </div>
     </footer>

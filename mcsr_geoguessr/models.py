@@ -1,7 +1,7 @@
 from contextlib import contextmanager
 from datetime import date
 
-from sqlalchemy import CheckConstraint, Date, ForeignKey, String, Text, text
+from sqlalchemy import CheckConstraint, Date, ForeignKey, String, Text, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 
@@ -42,10 +42,39 @@ class User(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    email: Mapped[str] = mapped_column(String(320), unique=True)
-    password_hash: Mapped[str] = mapped_column(String(255))
     geoguessr_user_id: Mapped[str] = mapped_column(ForeignKey("players.user_id"), unique=True)
     status: Mapped[str] = mapped_column(String(8), default="pending")
+
+
+class ConnectVerification(Base):
+    __tablename__ = "connect_verifications"
+
+    session_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    profile_id: Mapped[str] = mapped_column(String(255))
+    code: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[int] = mapped_column(index=True)
+    attempts: Mapped[int]
+
+
+def migrate_users(connection):
+    columns = {column["name"] for column in inspect(connection).get_columns("users")}
+    legacy = columns & {"email", "password_hash"}
+    if not legacy:
+        return
+    if connection.dialect.name == "sqlite":
+        # SQLite cannot directly drop a column covered by a UNIQUE constraint.
+        # No tables reference users, so rebuild it inside the startup transaction.
+        connection.exec_driver_sql("ALTER TABLE users RENAME TO users_legacy")
+        User.__table__.create(connection)
+        connection.exec_driver_sql(
+            "INSERT INTO users (id, geoguessr_user_id, status) "
+            "SELECT id, geoguessr_user_id, status FROM users_legacy"
+        )
+        connection.exec_driver_sql("DROP TABLE users_legacy")
+    else:
+        # PostgreSQL drops constraints on the removed columns automatically.
+        for column in sorted(legacy):
+            connection.exec_driver_sql(f"ALTER TABLE users DROP COLUMN {column}")
 
 
 class Membership(Base):
