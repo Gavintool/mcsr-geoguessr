@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% set label = day.day ~ ' ' ~ day.strftime('%B %Y') %}
+{% block title %}{{ label }}{% endblock %}
+{% block heading %}
+  <h1><time datetime="{{ day.isoformat() }}">{{ label }}</time></h1>
+  {% if entry and (entry.title or entry.number is not none) %}
+    <p class="subhead">{% if entry.number is not none %}Day {{ entry.number }}{% if entry.title %} · {% endif %}{% endif %}{{ entry.title or '' }}</p>
+  {% endif %}
+{% endblock %}
+{% block content %}
+  <dl class="slots">
+    <div class="slot">
+      <dt>MCSR seed</dt>
+      <dd class="empty">—</dd>
+    </div>
+    <div class="slot">
+      <dt>GeoGuessr</dt>
+      {% if entry and entry.challenge_url %}
+        <dd><a href="{{ entry.challenge_url }}">Play the challenge</a></dd>
+      {% else %}
+        <dd class="empty">—</dd>
+      {% endif %}
+    </div>
+  </dl>
+
+  <section aria-labelledby="teams-heading">
+    <h2 id="teams-heading">Teams</h2>
+    <table aria-labelledby="teams-heading">
+      <thead><tr><th scope="col">#</th><th scope="col">Team</th><th scope="col" class="num">Score</th></tr></thead>
+      <tbody>
+        {% for name, total in teams %}
+          <tr><td class="place">{{ loop.index }}</td><td>{{ name }}</td><td class="num">{{ "{:,}".format(total) }}</td></tr>
+        {% else %}
+          <tr><td colspan="3" class="empty">No teams yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section aria-labelledby="rankings-heading">
+    <h2 id="rankings-heading">Rankings</h2>
+    <table aria-labelledby="rankings-heading">
+      <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col">Team</th><th scope="col" class="num">Score</th></tr></thead>
+      <tbody>
+        {% for row in rankings %}
+          <tr>
+            <td class="place">{{ row.placement }}</td>
+            <td>{{ row.display_name }}</td>
+            <td{% if not row.team_name %} class="unmapped"{% endif %}>{{ row.team_name or '—' }}</td>
+            <td class="num">{{ "{:,}".format(row.total_score) }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="4" class="empty">No rankings yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <footer>
+    {% if request.endpoint == 'public' and request.view_args.get('day') %}<a href="{{ url_for('public') }}">Today</a> · {% endif %}
+    <a href="{{ url_for('admin') }}">Organizer</a>
+  </footer>
+{% endblock %}

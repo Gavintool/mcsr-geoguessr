@@ -1,0 +1,192 @@
+import re
+from dataclasses import dataclass
+from time import monotonic
+from urllib.parse import urlsplit
+
+import requests
+
+BASE = "https://www.geoguessr.com"
+TOKEN = re.compile(r"[A-Za-z0-9_-]{1,128}")
+HIGH_LIMIT = 9999
+PAGE_SIZE = 26
+MAX_PAGES = 400
+
+
+class ImportError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Challenge:
+    url: str
+    token: str
+
+
+@dataclass(frozen=True)
+class Ranking:
+    user_id: str
+    name: str
+    score: int
+    placement: int
+
+
+def parse_challenge(value: str) -> Challenge:
+    error = ValueError("Enter a GeoGuessr HTTPS challenge or results URL.")
+    try:
+        url = urlsplit(value.strip())
+    except ValueError:
+        raise error from None
+    match = re.fullmatch(r"/(challenge|results)/(" + TOKEN.pattern + r")/?", url.path)
+    if url.scheme != "https" or url.netloc.lower() not in {
+        "geoguessr.com", "www.geoguessr.com"
+    } or not match or any(ord(char) < 32 for char in value):
+        raise error
+    kind, token = match.groups()
+    return Challenge(f"{BASE}/{kind}/{token}", token)
+
+
+def fields(item):
+    if not isinstance(item, dict):
+        raise ImportError("GeoGuessr returned an invalid ranking.")
+    game = item.get("game")
+    game = game if isinstance(game, dict) else {}
+    player = game.get("player", item.get("player"))
+    player = player if isinstance(player, dict) else {}
+    return item, game, player
+
+
+def parse_rankings(items: list, *, api_order: bool = False) -> list[Ranking]:
+    rows = []
+    for index, item in enumerate(items, 1):
+        levels = fields(item)
+
+        def field(*keys):
+            return next(
+                (level[key] for level in levels for key in keys if level.get(key) is not None),
+                None,
+            )
+
+        guesses = field("guesses")
+        if isinstance(guesses, list) and guesses and all(
+            isinstance(guess, dict) and guess.get("timedOut") is True for guess in guesses
+        ):
+            continue
+        user_id = field("userId")
+        name = field("playerName", "nick", "displayName")
+        score = field("totalScore")
+        if isinstance(score, dict):
+            score = score.get("amount")
+        place = field("placement", "rank", "position")
+        if not isinstance(user_id, str) or not user_id.strip() or len(user_id) > 255 or not (
+            isinstance(name, str) and name.strip() and len(name) <= 255
+        ) or type(score) is not int or not 0 <= score <= 2**31 - 1 or (
+            place is not None and (type(place) is not int or not 0 <= place <= 2**31 - 2)
+        ) or "\x00" in user_id or "\x00" in name:
+            raise ImportError("GeoGuessr returned an invalid player, score, or placement.")
+        rows.append((user_id, name, score, place, index))
+
+    if any(row[3] == 0 for row in rows):
+        rows = [(uid, name, score, place + 1 if place is not None else None, index)
+                for uid, name, score, place, index in rows]
+    if not api_order and all(row[3] is None for row in rows):
+        rows.sort(key=lambda row: (-row[2], row[1].casefold(), row[0]))
+        return [Ranking(uid, name, score, index)
+                for index, (uid, name, score, _, _) in enumerate(rows, 1)]
+    return [Ranking(uid, name, score, place if place is not None else index)
+            for uid, name, score, place, index in rows]
+
+
+def page_items(payload):
+    items = payload.get("items") if isinstance(payload, dict) else payload
+    if not isinstance(items, list):
+        raise ImportError("GeoGuessr returned an invalid rankings page.")
+    return items
+
+
+class GeoGuessr:
+    def __init__(self, cookie: str, timeout_play: bool = False, http=None):
+        self.cookie = cookie
+        self.timeout_play = timeout_play
+        self.http = http
+
+    def fetch(self, challenge: Challenge) -> list[Ranking]:
+        if not self.cookie:
+            raise ImportError("The GeoGuessr cookie is not configured.")
+        if re.search(r"[\s;,\x00-\x1f\x7f]", self.cookie):
+            raise ImportError("The GeoGuessr cookie configuration is invalid.")
+        deadline = monotonic() + 25
+
+        def call(method, path, *, game_submission=False, **kwargs):
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise ImportError("GeoGuessr import reached its time limit.")
+            try:
+                response = (self.http or requests).request(
+                    method, f"{BASE}/api/v3{path}",
+                    headers={"Cookie": f"_ncfa={self.cookie}"},
+                    timeout=min(4, remaining / 2), allow_redirects=False, **kwargs,
+                )
+                if response.status_code in (401, 403):
+                    raise ImportError("GeoGuessr rejected authentication. Check the configured cookie.")
+                if game_submission and response.status_code in (400, 409):
+                    # The unofficial endpoint can reject a guess after the game ends.
+                    return None
+                if not 200 <= response.status_code < 300:
+                    raise ImportError(f"GeoGuessr returned HTTP {response.status_code}.")
+                return response.json()
+            except (requests.RequestException, ValueError, UnicodeError):
+                raise ImportError("GeoGuessr could not be reached or returned invalid JSON.") from None
+
+        items = self._highscores(call, challenge.token)
+        if not items and self.timeout_play:
+            self._play(call, challenge.token)
+            items = self._highscores(call, challenge.token)
+        return parse_rankings(items, api_order=True)
+
+    def _highscores(self, call, token):
+        path = f"/results/highscores/{token}"
+        params = {"friends": "false", "limit": HIGH_LIMIT, "minRounds": 1}
+        items = []
+        cursors = set()
+        for _ in range(MAX_PAGES):
+            payload = call("GET", path, params=params)
+            page = page_items(payload)
+            items.extend(page)
+            cursor = payload.get("paginationToken") if isinstance(payload, dict) else None
+            if cursor:
+                if not isinstance(cursor, str) or cursor in cursors:
+                    raise ImportError("GeoGuessr returned an invalid pagination token.")
+                cursors.add(cursor)
+                params = {**params, "paginationToken": cursor}
+                continue
+            if len(page) < HIGH_LIMIT:
+                return items
+            break
+        else:
+            raise ImportError("GeoGuessr rankings exceeded the pagination limit.")
+
+        for _ in range(MAX_PAGES):
+            page = page_items(call("GET", f"/results/scores/{token}/{len(items)}/{PAGE_SIZE}"))
+            items.extend(page)
+            if len(page) < PAGE_SIZE:
+                return items
+        raise ImportError("GeoGuessr rankings exceeded the pagination limit.")
+
+    def _play(self, call, token):
+        game = call("POST", f"/challenges/{token}")
+        game_token = game.get("token") if isinstance(game, dict) else None
+        if not isinstance(game_token, str) or not TOKEN.fullmatch(game_token):
+            raise ImportError("GeoGuessr returned an invalid game token.")
+        path = f"/games/{game_token}"
+        for _ in range(10):
+            game = call("GET", path, params={"client": "web"})
+            if isinstance(game, dict) and game.get("state") in ("finished", "completed"):
+                return
+            game = call("POST", path, game_submission=True, json={
+                "lat": 0, "lng": 0, "timedOut": True, "token": game_token,
+            })
+            if game is None:
+                return
+            if isinstance(game, dict) and game.get("state") in ("finished", "completed"):
+                return
+        raise ImportError("GeoGuessr timeout play reached its round limit.")

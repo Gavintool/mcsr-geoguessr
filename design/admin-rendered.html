@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Organizer · MCSR × GeoGuessr</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=Source+Serif+4:opsz,ital,wght@8..60,0,400;8..60,0,600;8..60,1,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../mcsr_geoguessr/static/style.css">
+</head>
+<body>
+  <main class="page organizer">
+    <header class="masthead">
+      <p class="kicker">MCSR × GeoGuessr</p>
+      <h1>Organizer</h1>
+    </header>
+    
+  
+  
+    <section>
+      <h2>Today’s challenge</h2>
+      <form method="post" action="/admin/challenge">
+        <input type="hidden" name="csrf" value="">
+        <div class="row">
+          <label for="day">Date</label>
+          <input id="day" name="day" type="date" value="2026-11-29" required>
+        </div>
+        <div class="row">
+          <label for="url">GeoGuessr challenge URL</label>
+          <input id="url" name="url" type="url" value="https://www.geoguessr.com/challenge/exampletoken" required>
+        </div>
+        <button type="submit">Save and refresh rankings</button>
+      </form>
+    </section>
+
+    <section>
+      <h2>Teams</h2>
+      <form method="post" action="/admin/teams" class="row">
+        <input type="hidden" name="csrf" value="">
+        <label for="team">New team</label>
+        <input id="team" name="name" type="text" maxlength="100" required>
+        <p class="actions"><button type="submit">Add team</button></p>
+      </form>
+      <p class="note">Blue · Green · Red</p>
+    </section>
+
+    <section>
+      <h2>Assign players</h2>
+      <p class="note">Unassigned players appear on the individual board but do not add to a team.</p>
+      <table>
+        <thead><tr><th scope="col">Player</th><th scope="col">Team</th></tr></thead>
+        <tbody>
+          
+            <tr>
+              <td>alice</td>
+              <td>
+                <form method="post" class="assignment" action="/admin/memberships">
+                  <input type="hidden" name="csrf" value="">
+                  <input type="hidden" name="player_id" value="demo-alice">
+                  <select name="team_id" aria-label="Team for alice">
+                    <option value="">—</option>
+                    
+                      <option value="2">Blue</option>
+                    
+                      <option value="3">Green</option>
+                    
+                      <option value="1" selected>Red</option>
+                    
+                  </select>
+                  <button type="submit" aria-label="Save team for alice">Save</button>
+                </form>
+              </td>
+            </tr>
+          
+            <tr>
+              <td>bruno</td>
+              <td>
+                <form method="post" class="assignment" action="/admin/memberships">
+                  <input type="hidden" name="csrf" value="">
+                  <input type="hidden" name="player_id" value="demo-bruno">
+                  <select name="team_id" aria-label="Team for bruno">
+                    <option value="">—</option>
+                    
+                      <option value="2" selected>Blue</option>
+                    
+                      <option value="3">Green</option>
+                    
+                      <option value="1">Red</option>
+                    
+                  </select>
+                  <button type="submit" aria-label="Save team for bruno">Save</button>
+                </form>
+              </td>
+            </tr>
+          
+            <tr>
+              <td>chloe</td>
+              <td>
+                <form method="post" class="assignment" action="/admin/memberships">
+                  <input type="hidden" name="csrf" value="">
+                  <input type="hidden" name="player_id" value="demo-chloe">
+                  <select name="team_id" aria-label="Team for chloe">
+                    <option value="">—</option>
+                    
+                      <option value="2">Blue</option>
+                    
+                      <option value="3">Green</option>
+                    
+                      <option value="1" selected>Red</option>
+                    
+                  </select>
+                  <button type="submit" aria-label="Save team for chloe">Save</button>
+                </form>
+              </td>
+            </tr>
+          
+            <tr>
+              <td>devon</td>
+              <td>
+                <form method="post" class="assignment" action="/admin/memberships">
+                  <input type="hidden" name="csrf" value="">
+                  <input type="hidden" name="player_id" value="demo-devon">
+                  <select name="team_id" aria-label="Team for devon">
+                    <option value="">—</option>
+                    
+                      <option value="2">Blue</option>
+                    
+                      <option value="3" selected>Green</option>
+                    
+                      <option value="1">Red</option>
+                    
+                  </select>
+                  <button type="submit" aria-label="Save team for devon">Save</button>
+                </form>
+              </td>
+            </tr>
+          
+            <tr>
+              <td>erin</td>
+              <td>
+                <form method="post" class="assignment" action="/admin/memberships">
+                  <input type="hidden" name="csrf" value="">
+                  <input type="hidden" name="player_id" value="demo-erin">
+                  <select name="team_id" aria-label="Team for erin">
+                    <option value="">—</option>
+                    
+                      <option value="2" selected>Blue</option>
+                    
+                      <option value="3">Green</option>
+                    
+                      <option value="1">Red</option>
+                    
+                  </select>
+                  <button type="submit" aria-label="Save team for erin">Save</button>
+                </form>
+              </td>
+            </tr>
+          
+            <tr>
+              <td>feng</td>
+              <td>
+                <form method="post" class="assignment" action="/admin/memberships">
+                  <input type="hidden" name="csrf" value="">
+                  <input type="hidden" name="player_id" value="demo-feng">
+                  <select name="team_id" aria-label="Team for feng">
+                    <option value="">—</option>
+                    
+                      <option value="2">Blue</option>
+                    
+                      <option value="3">Green</option>
+                    
+                      <option value="1">Red</option>
+                    
+                  </select>
+                  <button type="submit" aria-label="Save team for feng">Save</button>
+                </form>
+              </td>
+            </tr>
+          
+            <tr>
+              <td>gia</td>
+              <td>
+                <form method="post" class="assignment" action="/admin/memberships">
+                  <input type="hidden" name="csrf" value="">
+                  <input type="hidden" name="player_id" value="demo-gia">
+                  <select name="team_id" aria-label="Team for gia">
+                    <option value="">—</option>
+                    
+                      <option value="2">Blue</option>
+                    
+                      <option value="3" selected>Green</option>
+                    
+                      <option value="1">Red</option>
+                    
+                  </select>
+                  <button type="submit" aria-label="Save team for gia">Save</button>
+                </form>
+              </td>
+            </tr>
+          
+        </tbody>
+      </table>
+    </section>
+  
+
+  <footer><a href="/">Today</a></footer>
+
+  </main>
+</body>
+</html>

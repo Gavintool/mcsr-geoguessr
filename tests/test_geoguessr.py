@@ -1,0 +1,142 @@
+from collections import deque
+from unittest.mock import Mock
+
+import pytest
+
+from mcsr_geoguessr import geoguessr
+from mcsr_geoguessr.geoguessr import GeoGuessr, ImportError, parse_challenge, parse_rankings
+
+CHALLENGE = parse_challenge("https://geoguessr.com/challenge/sample")
+
+
+def item(name, score, **extra):
+    return {"userId": name, "playerName": name, "totalScore": score, **extra}
+
+
+class FakeHTTP:
+    def __init__(self, *responses):
+        self.responses = deque(responses)
+        self.calls = []
+
+    def request(self, method, url, **kwargs):
+        assert kwargs.pop("headers") == {"Cookie": "_ncfa=fixture-cookie"}
+        assert kwargs.pop("allow_redirects") is False
+        assert 0 < kwargs.pop("timeout") <= 4
+        self.calls.append((method, url.split("/api/v3")[1], kwargs))
+        payload = self.responses.popleft()
+        if isinstance(payload, int):
+            return Mock(status_code=payload)
+        return Mock(status_code=200, json=Mock(return_value=payload))
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.geoguessr.com/challenge/AbC_1-2",
+    "https://geoguessr.com/results/AbC_1-2/?friends=false",
+])
+def test_valid_url(url):
+    result = parse_challenge(url)
+    assert result.token == "AbC_1-2"
+    assert result.url.startswith("https://www.geoguessr.com/")
+    assert "?" not in result.url
+
+
+@pytest.mark.parametrize("url", [
+    "http://geoguessr.com/challenge/abc", "https://geoguessr.com.evil/challenge/abc",
+    "https://geoguessr.com@evil.test/challenge/abc", "https://geoguessr.com:443/challenge/abc",
+    "/challenge/abc", "https://geoguessr.com/challenge/",
+    "https://geoguessr.com/challenge/abc/def", "https://geoguessr.com/results/a%2fb",
+    "https://geoguessr.com/challenge/a\nb",
+])
+def test_invalid_url(url):
+    with pytest.raises(ValueError, match="GeoGuessr HTTPS"):
+        parse_challenge(url)
+
+
+def test_cursor_and_nested_scores_preserve_api_order():
+    http = FakeHTTP(
+        {"items": [item("alice", 10)], "paginationToken": "next"},
+        {"items": [
+            item("bruno", {"amount": 40}),
+            {"game": {"player": {"userId": "c", "playerName": "chloe", "totalScore": {"amount": 30}}}},
+            {"game": {"totalScore": 20}, "playerName": "devon", "userId": "d"},
+        ]},
+    )
+    rows = GeoGuessr("fixture-cookie", http=http).fetch(CHALLENGE)
+    assert [(row.name, row.score, row.placement) for row in rows] == [
+        ("alice", 10, 1), ("bruno", 40, 2), ("chloe", 30, 3), ("devon", 20, 4),
+    ]
+    assert http.calls == [
+        ("GET", "/results/highscores/sample", {"params": {"friends": "false", "limit": 9999, "minRounds": 1}}),
+        ("GET", "/results/highscores/sample", {"params": {"friends": "false", "limit": 9999, "minRounds": 1, "paginationToken": "next"}}),
+    ]
+
+
+def test_full_page_switches_to_offset_pagination(monkeypatch):
+    monkeypatch.setattr(geoguessr, "HIGH_LIMIT", 2)
+    http = FakeHTTP(
+        {"items": [item("a", 30), item("b", 28)]},
+        [item(str(n), 26 - n) for n in range(26)],
+        {"items": [item("last", 0)]},
+    )
+    rows = GeoGuessr("fixture-cookie", http=http).fetch(CHALLENGE)
+    assert (len(rows), rows[-1].placement) == (29, 29)
+    assert [call[1] for call in http.calls[1:]] == [
+        "/results/scores/sample/2/26", "/results/scores/sample/28/26",
+    ]
+
+
+def test_unordered_fixture_ties_and_explicit_placements():
+    rows = parse_rankings([item("b", 3), item("a", 3), item("z", 4)])
+    assert [(row.user_id, row.placement) for row in rows] == [("z", 1), ("a", 2), ("b", 3)]
+    assert parse_rankings([item("a", 3, placement=5)])[0].placement == 5
+
+
+def test_timeout_play_is_opt_in_and_filters_all_timeout_runs():
+    http = FakeHTTP({"items": []})
+    assert GeoGuessr("fixture-cookie", http=http).fetch(CHALLENGE) == []
+    assert len(http.calls) == 1
+
+    http = FakeHTTP(
+        {"items": []}, {"token": "game-token"}, {"state": "started"},
+        {"state": "finished"},
+        {"items": [
+            item("timed-out", 0, game={"player": {"guesses": [{"timedOut": True}]}}),
+            item("real", 6, guesses=[{"timedOut": True}, {"timedOut": False}]),
+        ]},
+    )
+    rows = GeoGuessr("fixture-cookie", timeout_play=True, http=http).fetch(CHALLENGE)
+    assert [row.user_id for row in rows] == ["real"]
+    assert http.calls[1] == ("POST", "/challenges/sample", {})
+    assert http.calls[2] == ("GET", "/games/game-token", {"params": {"client": "web"}})
+    assert http.calls[3][2]["json"] == {"lat": 0, "lng": 0, "timedOut": True, "token": "game-token"}
+
+
+def test_timeout_play_round_cap():
+    http = FakeHTTP({"items": []}, {"token": "game-token"}, *[{"state": "started"}] * 20)
+    with pytest.raises(ImportError, match="round limit"):
+        GeoGuessr("fixture-cookie", timeout_play=True, http=http).fetch(CHALLENGE)
+    assert len(http.calls) == 22
+
+
+def test_bad_payload_and_repeated_cursor():
+    with pytest.raises(ImportError, match="invalid player"):
+        parse_rankings([item("a", {"amount": -1})])
+    page = {"items": [], "paginationToken": "repeated"}
+    with pytest.raises(ImportError, match="invalid pagination token"):
+        GeoGuessr("fixture-cookie", http=FakeHTTP(page, page)).fetch(CHALLENGE)
+
+
+def test_missing_cookie_and_upstream_auth():
+    with pytest.raises(ImportError, match="cookie is not configured"):
+        GeoGuessr("", http=FakeHTTP()).fetch(CHALLENGE)
+    with pytest.raises(ImportError, match="rejected authentication"):
+        GeoGuessr("fixture-cookie", http=FakeHTTP(401)).fetch(CHALLENGE)
+
+
+def test_timeout_play_refetches_if_game_rejects_late_guess():
+    http = FakeHTTP(
+        {"items": []}, {"token": "game-token"}, {"state": "started"},
+        409, {"items": [item("alice", 10)]},
+    )
+    rows = GeoGuessr("fixture-cookie", timeout_play=True, http=http).fetch(CHALLENGE)
+    assert [row.user_id for row in rows] == ["alice"]

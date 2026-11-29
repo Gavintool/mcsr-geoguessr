@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Organizer{% endblock %}
+{% block page_class %}organizer{% endblock %}
+{% block heading %}<h1>Organizer</h1>{% endblock %}
+{% macro form_token() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% block content %}
+  {% for message in get_flashed_messages() %}
+    <p class="flash" role="status">{{ message }}</p>
+  {% endfor %}
+  {% if not configured %}
+    <p class="note">The admin key is not configured.</p>
+  {% elif not logged_in %}
+    <form method="post" action="{{ url_for('login') }}">
+      {{ form_token() }}
+      <div class="row">
+        <label for="key">Admin key</label>
+        <input type="password" id="key" name="key" autocomplete="current-password" required>
+      </div>
+      <button type="submit">Log in</button>
+    </form>
+  {% else %}
+    <section>
+      <h2>Today’s challenge</h2>
+      <form method="post" action="{{ url_for('challenge') }}">
+        {{ form_token() }}
+        <div class="row">
+          <label for="day">Date</label>
+          <input id="day" name="day" type="date" value="{{ day.isoformat() }}" required>
+        </div>
+        <div class="row">
+          <label for="url">GeoGuessr challenge URL</label>
+          <input id="url" name="url" type="url" value="{{ entry.challenge_url if entry and entry.challenge_url else '' }}" required>
+        </div>
+        <button type="submit">Save and refresh rankings</button>
+      </form>
+    </section>
+
+    <section>
+      <h2>Teams</h2>
+      <form method="post" action="{{ url_for('create_team') }}" class="row">
+        {{ form_token() }}
+        <label for="team">New team</label>
+        <input id="team" name="name" type="text" maxlength="100" required>
+        <p class="actions"><button type="submit">Add team</button></p>
+      </form>
+      {% if teams %}<p class="note">{{ teams | map(attribute='name') | join(' · ') }}</p>{% endif %}
+    </section>
+
+    <section>
+      <h2>Assign players</h2>
+      <p class="note">Unassigned players appear on the individual board but do not add to a team.</p>
+      <table>
+        <thead><tr><th scope="col">Player</th><th scope="col">Team</th></tr></thead>
+        <tbody>
+          {% for player, team_id in players %}
+            <tr>
+              <td>{{ player.display_name }}</td>
+              <td>
+                <form method="post" class="assignment" action="{{ url_for('assign') }}">
+                  {{ form_token() }}
+                  <input type="hidden" name="player_id" value="{{ player.user_id }}">
+                  <select name="team_id" aria-label="Team for {{ player.display_name }}">
+                    <option value="">—</option>
+                    {% for team in teams %}
+                      <option value="{{ team.id }}"{% if team_id == team.id %} selected{% endif %}>{{ team.name }}</option>
+                    {% endfor %}
+                  </select>
+                  <button type="submit" aria-label="Save team for {{ player.display_name }}">Save</button>
+                </form>
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="2" class="empty">No players imported yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+  {% endif %}
+
+  <footer><a href="{{ url_for('public') }}">Today</a></footer>
+{% endblock %}
