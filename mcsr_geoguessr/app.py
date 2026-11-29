@@ -327,6 +327,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                         player_id=player.user_id, mime_type=mime_type, image_data=image_data,
                         content_hash=hashlib.sha256(image_data).hexdigest(),
                     ))
+                    player.custom_avatar_url = None
                 elif clear_avatar or custom_url:
                     db.execute(delete(PlayerAvatar).where(PlayerAvatar.player_id == player.user_id))
                     player.custom_avatar_url = None if clear_avatar else custom_url

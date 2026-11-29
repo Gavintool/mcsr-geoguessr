@@ -1117,6 +1117,7 @@ def test_custom_avatar_upload_url_and_clear(spoilers, profiles):
     with Session(engine) as db:
         upload = db.get(PlayerAvatar, "runner")
         assert upload.image_data == png and upload.mime_type == "image/png"
+        assert db.get(Player, "runner").custom_avatar_url is None
         version = upload.content_hash
     path = f"/avatars/runner?v={version}"
     assert path.encode() in runner.get("/").data
