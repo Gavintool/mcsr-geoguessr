@@ -22,6 +22,14 @@ def reset_challenge(db, day):
     return had_challenge or deleted
 
 
+def update_linked_identity(player, name, avatar_url):
+    player.geoguessr_name = name
+    if not player.custom_display_name:
+        player.display_name = name
+    if avatar_url:
+        player.avatar_url = avatar_url
+
+
 def import_day(db, day, challenge, rankings):
     entry = db.get(Day, day)
     if entry is None:
@@ -54,9 +62,7 @@ def import_day(db, day, challenge, rankings):
         if player is None:
             player = Player(user_id=row.user_id)
             db.add(player)
-        player.display_name = row.name
-        if row.avatar_url:
-            player.avatar_url = row.avatar_url
+        update_linked_identity(player, row.name, row.avatar_url)
         result = results.get(row.user_id)
         if result is None:
             result = Result(day=day, player_id=row.user_id)

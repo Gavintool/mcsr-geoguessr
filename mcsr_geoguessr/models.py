@@ -2,7 +2,8 @@ from contextlib import contextmanager
 from datetime import date
 
 from sqlalchemy import (
-    Boolean, CheckConstraint, Date, ForeignKey, ForeignKeyConstraint, String, Text, false, inspect, text,
+    Boolean, CheckConstraint, Date, ForeignKey, ForeignKeyConstraint, LargeBinary, String, Text,
+    false, inspect, text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
@@ -35,8 +36,20 @@ class Player(Base):
 
     user_id: Mapped[str] = mapped_column(String(255), primary_key=True)
     display_name: Mapped[str] = mapped_column(String(255))
+    geoguessr_name: Mapped[str | None] = mapped_column(String(255))
+    custom_display_name: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     pronouns: Mapped[str | None] = mapped_column(String(32))
     avatar_url: Mapped[str | None] = mapped_column(Text)
+    custom_avatar_url: Mapped[str | None] = mapped_column(Text)
+
+
+class PlayerAvatar(Base):
+    __tablename__ = "player_avatars"
+
+    player_id: Mapped[str] = mapped_column(ForeignKey("players.user_id"), primary_key=True)
+    mime_type: Mapped[str] = mapped_column(String(32))
+    image_data: Mapped[bytes] = mapped_column(LargeBinary)
+    content_hash: Mapped[str] = mapped_column(String(64))
 
 
 class PlayerFlag(Base):
@@ -52,6 +65,15 @@ def migrate_players(connection):
         connection.exec_driver_sql("ALTER TABLE players ADD COLUMN pronouns VARCHAR(32)")
     if "avatar_url" not in columns:
         connection.exec_driver_sql("ALTER TABLE players ADD COLUMN avatar_url TEXT")
+    if "geoguessr_name" not in columns:
+        connection.exec_driver_sql("ALTER TABLE players ADD COLUMN geoguessr_name VARCHAR(255)")
+        connection.exec_driver_sql("UPDATE players SET geoguessr_name = display_name")
+    if "custom_display_name" not in columns:
+        connection.exec_driver_sql(
+            "ALTER TABLE players ADD COLUMN custom_display_name BOOLEAN NOT NULL DEFAULT FALSE"
+        )
+    if "custom_avatar_url" not in columns:
+        connection.exec_driver_sql("ALTER TABLE players ADD COLUMN custom_avatar_url TEXT")
 
 
 class User(Base):
