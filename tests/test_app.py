@@ -1,3 +1,4 @@
+import json
 import re
 import secrets
 from concurrent.futures import ThreadPoolExecutor
@@ -207,7 +208,7 @@ def profiles(setup_app, monkeypatch):
             return Mock(status_code=404)
         profile = profiles[profile_id]
         return Mock(status_code=200, json=Mock(return_value={
-            "user": {"id": profile_id, "nick": profile["nick"]},
+            "user": {"id": profile_id, "nick": profile["nick"], "pin": profile.get("pin")},
             "config": {"bio": profile["bio"]},
         }))
 
@@ -472,6 +473,44 @@ def test_theme_and_public_access_without_keys(profiles, monkeypatch):
         assert b'data-appearance="light"' in page
         assert b'data-appearance="dark"' in page
     assert b"Access requested" in client.get("/request-access").data
+
+
+def test_header_account_states_and_avatar_persistence(setup_app, profiles):
+    app = create_app()
+    client = app.test_client()
+
+    def header(path):
+        response = client.get(path)
+        assert response.headers["Cache-Control"] == "no-store"
+        return response.data.split(b'<header class="masthead">', 1)[1].split(b"</header>", 1)[0]
+
+    guest = header("/")
+    assert b'data-account-state="guest"' in guest
+    assert b'href="/connect">Connect GeoGuessr</a>' in guest
+    assert b'data-appearance="dark"' in guest
+
+    client.post("/admin/login", data={"key": setup_app, "csrf": csrf(client)})
+    emergency = header("/admin")
+    assert b'data-account-state="organizer-only"' in emergency
+    assert b'aria-label="Organizer"' in emergency and b'>O</span>' in emergency
+    assert b'href="/admin">Organizer</a>' in emergency and b">Log out</button>" in emergency
+    assert b'data-appearance="dark"' in emergency and b'name="pronouns"' not in emergency
+
+    client.post("/logout", data={"csrf": csrf(client)})
+    connect(client, profiles)
+    connected = header("/connect")
+    assert b'data-account-state="connected"' in connected
+    assert b'aria-label="Runner"' in connected and b'>R</span>' in connected
+    for field in (b'name="pronouns"', b'name="custom_pronouns"', b'name="flags"',
+                  b'Intersex-inclusive Progress Pride', b'data-appearance="light"', b">Log out</button>"):
+        assert field in connected
+
+    avatar = "https://cdn.geoguessr.com/pins/runner.png"
+    profiles["runner"]["pin"] = {"url": avatar}
+    connect(client, profiles)
+    assert f'<img src="{avatar}" alt="Runner"'.encode() in header("/admin")
+    with Session(app.extensions["scoreboard_db"]) as db:
+        assert db.get(Player, "runner").avatar_url == avatar
 
 
 def test_daily_creates_once_even_after_failed_refresh(setup_app, monkeypatch):
@@ -802,7 +841,8 @@ def test_day_and_historical_map_spoilers(spoilers):
                 page = client.get(path + suffix)
                 assert page.status_code == 200 and page.headers["Cache-Control"] == "no-store"
                 assert b"after you have a result for this day" in page.data
-                for hidden in (official, guess, b"-79.65432", b"-80.87654", b"round-pins", b"3,456"):
+                for hidden in (official, guess, b"-79.65432", b"-80.87654", b"round-pins",
+                               b"3,456", b"https://www.google.com/maps?q="):
                     assert hidden not in page.data
         for client in allowed:
             page = client.get(path)
@@ -811,12 +851,28 @@ def test_day_and_historical_map_spoilers(spoilers):
             assert f'href="{path}?round=1#locations"'.encode() in page.data
             round_page = client.get(path + "?round=1")
             assert all(value in round_page.data for value in (official, guess, b"Round 1", b"3,456"))
+            pins = json.loads(re.search(
+                rb'<script type="application/json" id="round-pins">(.*?)</script>', round_page.data,
+            )[1])
+            assert [(pin["lat"], pin["lng"], pin.get("guess", False), pin["maps"]) for pin in pins] == [
+                (float(official), -79.65432, False, f"https://www.google.com/maps?q={official.decode()},-79.65432"),
+                (float(guess), -80.87654, True, f"https://www.google.com/maps?q={guess.decode()},-80.87654"),
+            ]
             assert b'<td class="num">345</td>' in round_page.data
             assert f'href="{path}?player=runner#locations"'.encode() in page.data
             player_page = client.get(path + "?player=runner")
             assert b'aria-label="Round breakdown"' in player_page.data
             assert b'<td class="num">1,239</td>' in player_page.data
             assert guess in player_page.data
+
+
+def test_map_script_enables_wheel_zoom_and_opens_pin_url(spoilers):
+    _, _, _, _, _, guest, _, _ = spoilers
+    script = guest.get("/static/map.js")
+    assert script.status_code == 200
+    assert b"scrollWheelZoom: true" in script.data
+    assert b'window.open(pin.maps, "_blank", "noopener,noreferrer")' in script.data
+    assert b"Inspect round" in script.data
 
 
 def test_leaderboards_contributions_and_map_empty_states(spoilers):
@@ -849,6 +905,14 @@ def test_profile_preferences_set_change_clear_and_reject_invalid(spoilers):
 
     def save(**fields):
         return runner.post("/profile", data={"csrf": csrf(runner, "/profile"), **fields})
+
+    path = f"/days/{historical}?round=1"
+    assert f'name="next" value="{path}"'.encode() in runner.get(path).data
+    safe = save(next=path)
+    assert safe.status_code == 303 and safe.location == path
+    for unsafe in ("https://example.org", "//example.org", "/\\example.org", "/\t/example.org"):
+        response = save(next=unsafe)
+        assert response.status_code == 303 and response.location == "/profile"
 
     assert save(pronouns="they/them", flags=["rainbow", "intersex", "intersex"]).status_code == 303
     page = runner.get("/profile")
@@ -885,8 +949,12 @@ def test_same_token_fills_missing_locations_without_overwriting_and_replace_clea
     assert save().status_code == 303
     assert b"no official locations" in client.get(path).data
     items[:] = [round_item("runner", 4695, lat=41.123456, guess=42.234567)]
+    avatar = "https://images.geoguessr.com/pins/runner.png"
+    items[0]["game"]["player"]["pin"] = {"url": avatar}
     save()
     assert b"41.123456" in client.get(path).data
+    with Session(app.extensions["scoreboard_db"]) as db:
+        assert db.get(Player, "runner").avatar_url == avatar
     items[:] = [round_item("runner", 4695, lat=40.56789)]
     items[0]["game"]["rounds"].append({"lat": 60.54321, "lng": 30.12345})
     save()
@@ -899,18 +967,21 @@ def test_same_token_fills_missing_locations_without_overwriting_and_replace_clea
     with Session(app.extensions["scoreboard_db"]) as db:
         assert db.scalars(select(DayLocation)).all() == []
         assert db.scalars(select(ResultRound)).all() == []
+        assert db.get(Player, "runner").avatar_url == avatar
 
 
-def test_startup_adds_pronouns_to_existing_players(setup_app):
+def test_startup_adds_pronouns_and_avatar_to_existing_players(setup_app):
     engine = create_app().extensions["scoreboard_db"]
     with engine.begin() as db:
         db.exec_driver_sql("ALTER TABLE players DROP COLUMN pronouns")
+        db.exec_driver_sql("ALTER TABLE players DROP COLUMN avatar_url")
         db.exec_driver_sql("INSERT INTO players (user_id, display_name) VALUES ('runner', 'Runner')")
     engine.dispose()
     app = create_app()
     with Session(app.extensions["scoreboard_db"]) as db:
         player = db.get(Player, "runner")
         assert player.display_name == "Runner" and player.pronouns is None
+        assert player.avatar_url is None
 
 
 def test_board_preview_links_to_full_daily_rankings(setup_app):

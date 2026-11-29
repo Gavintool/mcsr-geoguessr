@@ -52,6 +52,32 @@ def test_invalid_url(url):
         parse_challenge(url)
 
 
+@pytest.mark.parametrize(("url", "valid"), [
+    ("https://www.geoguessr.com/pins/runner.png", True),
+    ("https://avatars.images.geoguessr.com/pins/runner.png", True),
+    ("", False),
+    ("javascript:alert(1)", False),
+    ("//cdn.geoguessr.com/pin.png", False),
+    ("http://cdn.geoguessr.com/pin.png", False),
+    ("https://cdn.geoguessr.com.example.org/pin.png", False),
+    ("https://fakegeoguessr.com/pin.png", False),
+    ("https://cdn.geoguessr.com@example.org/pin.png", False),
+    ("https://example.org\\@cdn.geoguessr.com/pin.png", False),
+    ("https://cdn.geo\nguessr.com/pin.png", False),
+])
+def test_profile_and_rankings_validate_pin_urls(monkeypatch, url, valid):
+    user = {"id": "runner", "nick": "Runner", "pin": {"url": url}}
+    payload = {"user": user, "config": {"bio": {"text": "Hello"}}}
+    monkeypatch.setattr(geoguessr.requests, "get", lambda *args, **kwargs: Mock(
+        status_code=200, json=Mock(return_value=payload),
+    ))
+    expected = url if valid else None
+    assert geoguessr.fetch_profile("runner") == ("Runner", "Hello", expected)
+    player = dict(user, totalScoreInPoints=4200)
+    for row in ({"player": player, "rank": 0}, {"game": {"player": player}}):
+        assert parse_rankings([row])[0].avatar_url == expected
+
+
 def test_cursor_and_nested_scores_preserve_api_order():
     http = FakeHTTP(
         {"items": [item("alice", 10)], "paginationToken": "next"},
