@@ -337,27 +337,32 @@ input.verification-code {
 }
 .round-links { margin-top: 0.8rem; }
 #round-map {
-  height: clamp(16rem, 48vw, 24rem);
+  height: clamp(18rem, 53vw, 27rem);
   border: 1px solid var(--rule);
   background: var(--paper);
 }
 [data-theme="dark"] #round-map .leaflet-tile-pane {
-  filter: brightness(0.65) saturate(0.65) contrast(1.15);
+  filter: brightness(0.7) saturate(0.82) contrast(1.12);
 }
 #round-map .round-marker {
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--paper);
-  color: var(--ink);
-  border: 1px solid var(--ink);
+  color: #2d1b0b;
   font: 600 0.85rem "Source Sans 3", sans-serif;
 }
-#round-map .guess-marker {
-  background: var(--accent);
-  color: var(--paper);
-  border-color: var(--paper);
+#round-map .round-marker svg {
+  display: block;
+  width: 100%;
+  fill: #ffcc45;
+  stroke: #573512;
+  stroke-width: 1.5;
 }
+#round-map .round-marker span {
+  position: absolute;
+  inset: 0 0 auto;
+  line-height: 28px;
+  text-align: center;
+}
+#round-map .guess-marker { color: #fff8ec; }
+#round-map .guess-marker svg { fill: #a34013; stroke: #fff0d6; }
 #round-map .leaflet-popup-content-wrapper,
 #round-map .leaflet-popup-tip,
 #round-map .leaflet-control-attribution,

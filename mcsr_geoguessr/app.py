@@ -79,6 +79,11 @@ def profile_return_path(value):
     return url_for("profile")
 
 
+def map_pin(round_index, lat, lng, label, **extra):
+    return dict(round=round_index, lat=lat, lng=lng, label=label,
+                maps=f"https://www.google.com/maps?q={lat},{lng}", **extra)
+
+
 def create_app(*, fetch_rankings=None, create_challenge=None):
     load_dotenv()
     app = Flask(__name__)
@@ -245,12 +250,12 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             official = [point for point in locations or ()
                         if round_index is None or point.round_index == round_index]
             pins = [
-                dict(round=point.round_index, lat=point.lat, lng=point.lng, label="Official location")
+                map_pin(point.round_index, point.lat, point.lng, "Official location")
                 for point in official
             ]
             pins.extend(
-                dict(round=detail.round_index, lat=detail.guess_lat, lng=detail.guess_lng,
-                     label=player.display_name, guess=True)
+                map_pin(detail.round_index, detail.guess_lat, detail.guess_lng,
+                        player.display_name, guess=True)
                 for detail, player in details if detail.guess_lat is not None and detail.guess_lng is not None
             )
             return render_template(

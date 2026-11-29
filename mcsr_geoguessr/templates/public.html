@@ -62,7 +62,7 @@
           {% if not pins|selectattr('guess', 'defined')|list %}
             <p class="note">GeoGuessr provided no guess locations for this breakdown.</p>
           {% else %}
-            <p class="note">Accent markers show guesses.</p>
+            <p class="note">Dark orange pins show guesses.</p>
           {% endif %}
           {% if details %}
             <table aria-label="Round breakdown">
