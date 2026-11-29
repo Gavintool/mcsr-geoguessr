@@ -13,15 +13,6 @@
   {% if viewer and viewer.status != "approved" and not organizer %}
     <a href="{{ url_for('request_access') }}">Request access</a>
   {% endif %}
-  {% if viewer %}<a href="{{ url_for('profile') }}">Profile</a>{% endif %}
-  {% if viewer or organizer %}
-    <form class="inline" method="post" action="{{ url_for('logout') }}">
-      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-      <button class="text-button" type="submit">Log out</button>
-    </form>
-  {% else %}
-    <a href="{{ url_for('connect') }}">Connect GeoGuessr</a>
-  {% endif %}
   {% if organizer %}<a href="{{ url_for('admin') }}#settings">Settings</a>{% endif %}
   <a href="{{ url_for('admin') }}">Organizer</a>
 {% endblock %}

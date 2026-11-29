@@ -1,0 +1,39 @@
+{% from "preferences.html" import preferences with context %}
+<div class="account-control" data-account-state="{{ account.state }}">
+  {% if account.state == "guest" %}
+    <a href="{{ url_for('connect') }}">Connect GeoGuessr</a>
+  {% endif %}
+  <details class="account-menu">
+    {% if account.avatar %}
+      <summary class="account-avatar" aria-label="{{ account.avatar.alt }}">
+        {% if account.avatar.kind == "image" %}
+          <img src="{{ account.avatar.src }}" alt="{{ account.avatar.alt }}" referrerpolicy="no-referrer">
+        {% else %}
+          <span aria-hidden="true">{{ account.avatar.letters }}</span>
+        {% endif %}
+      </summary>
+    {% else %}
+      <summary>Appearance</summary>
+    {% endif %}
+    <div class="account-panel">
+      {% if account.avatar %}<p class="account-name">{{ account.avatar.alt }}</p>{% endif %}
+      <div class="appearance" role="group" aria-label="Appearance" hidden>
+        <span>Appearance</span>
+        <button class="text-button" type="button" data-appearance="light" aria-pressed="true">Light</button>
+        <button class="text-button" type="button" data-appearance="dark" aria-pressed="false">Dark</button>
+      </div>
+      {% if account.state == "connected" %}
+        {{ preferences(account, 'account-', request.full_path if request.query_string else request.path) }}
+      {% endif %}
+      {% if account.avatar %}
+        <div class="form-actions">
+          {% if account.organizer %}<a href="{{ url_for('admin') }}">Organizer</a>{% endif %}
+          <form method="post" action="{{ url_for('logout') }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <button class="text-button" type="submit">Log out</button>
+          </form>
+        </div>
+      {% endif %}
+    </div>
+  </details>
+</div>

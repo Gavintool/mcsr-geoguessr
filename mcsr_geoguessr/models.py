@@ -36,6 +36,7 @@ class Player(Base):
     user_id: Mapped[str] = mapped_column(String(255), primary_key=True)
     display_name: Mapped[str] = mapped_column(String(255))
     pronouns: Mapped[str | None] = mapped_column(String(32))
+    avatar_url: Mapped[str | None] = mapped_column(Text)
 
 
 class PlayerFlag(Base):
@@ -49,6 +50,8 @@ def migrate_players(connection):
     columns = {column["name"] for column in inspect(connection).get_columns("players")}
     if "pronouns" not in columns:
         connection.exec_driver_sql("ALTER TABLE players ADD COLUMN pronouns VARCHAR(32)")
+    if "avatar_url" not in columns:
+        connection.exec_driver_sql("ALTER TABLE players ADD COLUMN avatar_url TEXT")
 
 
 class User(Base):

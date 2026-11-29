@@ -46,6 +46,7 @@ class Ranking:
     score: int
     placement: int
     rounds: tuple[Round, ...] = ()
+    avatar_url: str | None = None
 
 
 class Rankings(list[Ranking]):
@@ -79,6 +80,26 @@ def parse_profile(value: str) -> str:
     return match[1]
 
 
+def pin_url(player):
+    pin = player.get("pin")
+    value = pin.get("url") if isinstance(pin, dict) else None
+    if not isinstance(value, str) or any(
+        char.isspace() or ord(char) < 32 or ord(char) == 127 or char == "\\"
+        for char in value
+    ):
+        return None
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        return None
+    if url.scheme == "https" and re.fullmatch(
+        r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*geoguessr\.com",
+        url.netloc.lower(),
+    ):
+        return value
+    return None
+
+
 def fetch_profile(profile_id):
     try:
         response = requests.get(
@@ -102,7 +123,7 @@ def fetch_profile(profile_id):
     bio = config.get("bio") if isinstance(config, dict) else None
     if isinstance(bio, dict):
         bio = bio.get("text")
-    return nick, bio if isinstance(bio, str) else ""
+    return nick, bio if isinstance(bio, str) else "", pin_url(user)
 
 
 def parse_map_id(value: str) -> str:
@@ -209,18 +230,19 @@ def parse_rankings(items: list, *, api_order: bool = False) -> Rankings:
             place is not None and (type(place) is not int or not 0 <= place <= 2**31 - 2)
         ) or "\x00" in user_id or "\x00" in name:
             raise ImportError("GeoGuessr returned an invalid player, score, or placement.")
-        rows.append((user_id, name, score, place, index, parse_rounds(guesses)))
+        avatar_url = pin_url(levels[-1])
+        rows.append((user_id, name, score, place, index, parse_rounds(guesses), avatar_url))
 
     if any(row[3] == 0 for row in rows):
-        rows = [(uid, name, score, place + 1 if place is not None else None, index, rounds)
-                for uid, name, score, place, index, rounds in rows]
+        rows = [(uid, name, score, place + 1 if place is not None else None, *rest)
+                for uid, name, score, place, *rest in rows]
     if not api_order and all(row[3] is None for row in rows):
         rows.sort(key=lambda row: (-row[2], row[1].casefold(), row[0]))
-        rows = [(uid, name, score, index, index, rounds)
-                for index, (uid, name, score, _, _, rounds) in enumerate(rows, 1)]
+        rows = [(uid, name, score, index, index, *rest)
+                for index, (uid, name, score, _, _, *rest) in enumerate(rows, 1)]
     return Rankings(
-        (Ranking(uid, name, score, place if place is not None else index, rounds)
-         for uid, name, score, place, index, rounds in rows),
+        (Ranking(uid, name, score, place if place is not None else index, rounds, avatar_url)
+         for uid, name, score, place, index, rounds, avatar_url in rows),
         parse_locations(items),
     )
 

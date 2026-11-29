@@ -389,3 +389,60 @@ summary { cursor: pointer; }
 .flag-option input { accent-color: var(--accent); margin-inline-end: 0.35rem; }
 .profile-row { margin-top: 1rem; }
 .board table th, .board table td { padding-block: 0.47rem; }
+
+.masthead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.75rem;
+  position: relative;
+  z-index: 1001;
+}
+.masthead > div:first-child { overflow-wrap: anywhere; }
+.account-control {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.2rem;
+  text-align: right;
+  font-size: 0.88rem;
+}
+.account-menu > summary { color: var(--muted); }
+.account-menu > summary:hover { color: var(--accent); }
+.account-menu > .account-avatar {
+  display: grid;
+  place-items: center;
+  width: 2.65rem;
+  height: 2.65rem;
+  border: 1px solid var(--rule);
+  border-radius: 50%;
+  overflow: hidden;
+  color: var(--ink);
+  font: 600 1.05rem "Source Serif 4", serif;
+}
+.account-avatar::-webkit-details-marker { display: none; }
+.account-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.account-panel {
+  position: absolute;
+  top: 3rem;
+  right: 0;
+  width: min(100%, 23rem);
+  max-height: min(72vh, 30rem);
+  max-height: min(72dvh, 30rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  padding: 0.9rem 1.05rem;
+  text-align: left;
+}
+.account-name {
+  margin: 0 0 0.4rem;
+  overflow-wrap: anywhere;
+  font: 600 1.15rem "Source Serif 4", serif;
+}
+.account-panel > form, .account-panel > .form-actions {
+  border-top: 1px solid var(--rule);
+  padding-top: 0.8rem;
+  margin-top: 0.8rem;
+}

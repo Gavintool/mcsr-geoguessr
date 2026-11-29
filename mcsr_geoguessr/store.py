@@ -55,6 +55,8 @@ def import_day(db, day, challenge, rankings):
             player = Player(user_id=row.user_id)
             db.add(player)
         player.display_name = row.name
+        if row.avatar_url:
+            player.avatar_url = row.avatar_url
         result = results.get(row.user_id)
         if result is None:
             result = Result(day=day, player_id=row.user_id)

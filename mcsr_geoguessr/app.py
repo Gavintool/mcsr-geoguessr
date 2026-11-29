@@ -17,6 +17,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from .account import AccountView, account_avatar
 from .daily_service import update_daily
 from .flags import FLAGS, PRONOUN_LIMIT, PRONOUN_PRESETS, parse_preferences
 from .geoguessr import BASE, DEFAULT_MAP_ID, GeoGuessr, ImportError as RankingsError
@@ -69,6 +70,13 @@ def iso_day(value):
 
 def matches(value, expected):
     return isinstance(value, str) and hmac.compare_digest(value.encode(), expected.encode())
+
+
+def profile_return_path(value):
+    if (value.startswith("/") and not value.startswith("//")
+            and "\\" not in value and not any(ord(char) < 32 or ord(char) == 127 for char in value)):
+        return value
+    return url_for("profile")
 
 
 def create_app(*, fetch_rankings=None, create_challenge=None):
@@ -287,14 +295,12 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                 db.execute(delete(PlayerFlag).where(PlayerFlag.player_id == player.user_id))
                 db.add_all(PlayerFlag(player_id=player.user_id, flag_id=flag_id) for flag_id in flags)
             flash("Profile saved.")
-            return redirect(url_for("profile"), code=303)
+            return redirect(profile_return_path(request.form.get("next", "")), code=303)
         with Session(engine) as db:
             viewer = connected_user(db)
             if viewer is None:
                 return redirect(url_for("connect"))
-            player = db.get(Player, viewer.geoguessr_user_id)
-            chosen = db.scalars(select(PlayerFlag.flag_id).where(PlayerFlag.player_id == player.user_id)).all()
-            return render_template("profile.html", player=player, presets=PRONOUN_PRESETS, chosen=chosen)
+            return render_template("profile.html")
 
     @app.after_request
     def protect_private_cache(response):
@@ -333,6 +339,28 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     def form_helpers():
         return {"csrf_token": csrf_token, "dilute": dilute, "flag_registry": FLAGS,
                 "pronoun_limit": PRONOUN_LIMIT}
+
+    @app.context_processor
+    def account_context():
+        with Session(engine) as db:
+            user = connected_user(db)
+            if user is not None:
+                player = db.get(Player, user.geoguessr_user_id)
+                chosen = tuple(db.scalars(select(PlayerFlag.flag_id).where(
+                    PlayerFlag.player_id == player.user_id
+                )))
+                account = AccountView(
+                    state="connected", player=player,
+                    avatar=account_avatar(player.display_name, player.avatar_url),
+                    organizer=account_is_admin(user), chosen=chosen, presets=PRONOUN_PRESETS,
+                )
+            elif session.get("admin") and not session.get("geoguessr_verified"):
+                account = AccountView(
+                    state="organizer-only", avatar=account_avatar("Organizer"), organizer=True,
+                )
+            else:
+                account = AccountView(state="guest")
+        return {"account": account}
 
     @app.route("/signup", methods=["GET", "POST"])
     @app.route("/login", methods=["GET", "POST"])
@@ -391,7 +419,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             last_attempt = verification.attempts == CONNECT_ATTEMPTS
             profile_id, code = verification.profile_id, verification.code
         try:
-            nick, bio = fetch_profile(profile_id)
+            nick, bio, avatar_url = fetch_profile(profile_id)
         except RankingsError as error:
             flash(str(error))
             return redirect(url_for("connect"), code=303)
@@ -414,6 +442,8 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                 player = Player(user_id=profile_id)
                 db.add(player)
             player.display_name = nick
+            if avatar_url:
+                player.avatar_url = avatar_url
             db.flush()
             user = db.scalar(select(User).where(User.geoguessr_user_id == profile_id))
             if user is None:

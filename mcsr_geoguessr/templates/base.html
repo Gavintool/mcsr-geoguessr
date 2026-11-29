@@ -18,8 +18,11 @@
 <body>
   <main class="page {% block page_class %}{% endblock %}">
     <header class="masthead">
-      <p class="kicker">MCSR × GeoGuessr</p>
-      {% block heading %}{% endblock %}
+      <div>
+        <p class="kicker">MCSR × GeoGuessr</p>
+        {% block heading %}{% endblock %}
+      </div>
+      {% include "account_menu.html" %}
     </header>
     {% block navigation %}{% endblock %}
     {% set messages = get_flashed_messages() %}
@@ -29,11 +32,6 @@
     {% block content %}{% endblock %}
     <footer>
       <nav aria-label="Footer">{% block footer %}{% endblock %}</nav>
-      <div class="appearance" role="group" aria-label="Appearance" hidden>
-        <span>Appearance</span>
-        <button class="text-button" type="button" data-appearance="light" aria-pressed="true">Light</button>
-        <button class="text-button" type="button" data-appearance="dark" aria-pressed="false">Dark</button>
-      </div>
     </footer>
     <script>
       const appearance = document.querySelector(".appearance");
@@ -51,6 +49,17 @@
         try { localStorage.setItem("theme", theme); } catch {}
       }));
       appearance.hidden = false;
+
+      const accountMenu = document.querySelector(".account-menu");
+      document.addEventListener("click", event => {
+        if (accountMenu.open && !accountMenu.contains(event.target)) accountMenu.open = false;
+      });
+      document.addEventListener("keydown", event => {
+        if (event.key === "Escape" && accountMenu.open) {
+          accountMenu.open = false;
+          accountMenu.querySelector("summary").focus();
+        }
+      });
     </script>
   </main>
 </body>

@@ -1,0 +1,31 @@
+{% from "standings.html" import flag_icon with context %}
+{% macro preferences(account, prefix='', next_path='') %}
+  <form method="post" action="{{ url_for('profile') }}">
+    {% if next_path %}<input type="hidden" name="next" value="{{ next_path }}">{% endif %}
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label for="{{ prefix }}pronouns">Pronouns</label>
+    <select name="pronouns" id="{{ prefix }}pronouns">
+      <option value="">None</option>
+      {% for preset in account.presets %}
+        <option value="{{ preset }}"{% if account.player.pronouns == preset %} selected{% endif %}>{{ preset }}</option>
+      {% endfor %}
+    </select>
+    <label class="profile-row" for="{{ prefix }}custom-pronouns">Custom pronouns</label>
+    <input id="{{ prefix }}custom-pronouns" type="text" name="custom_pronouns" maxlength="{{ pronoun_limit }}"
+      value="{{ account.player.pronouns if account.player.pronouns and account.player.pronouns not in account.presets else '' }}">
+    <p class="note">A custom entry takes precedence. Clear the field to use a preset.</p>
+    <fieldset class="flag-picker">
+      <legend>Pride flags</legend>
+      <div class="flag-options">
+        {% for flag_id, flag in flag_registry.items() %}
+          <div class="flag-option">
+            <label><input type="checkbox" name="flags" value="{{ flag_id }}"{% if flag_id in account.chosen %} checked{% endif %}>
+              {{ flag_icon(flag_id, false) }} {{ flag.label }}</label>
+            <a class="note" href="{{ flag.source }}" aria-label="Source for {{ flag.label }}">Source</a>
+          </div>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <button type="submit">Save profile</button>
+  </form>
+{% endmacro %}
