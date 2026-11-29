@@ -11,24 +11,30 @@ from time import monotonic, time
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
-from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, flash, redirect, render_template, request, session, url_for
 from sqlalchemy import create_engine, delete, event, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from .account import AccountView, account_avatar
+from .account import (
+    AVATAR_LIMIT, AccountView, account_avatar, parse_avatar_upload, parse_avatar_url,
+    parse_display_name, player_avatar,
+)
 from .daily_service import update_daily
 from .flags import FLAGS, PRONOUN_LIMIT, PRONOUN_PRESETS, parse_preferences
 from .geoguessr import BASE, DEFAULT_MAP_ID, GeoGuessr, ImportError as RankingsError
 from .geoguessr import fetch_profile, parse_challenge, parse_map_id, parse_profile
 from .models import (
-    Base, ConnectVerification, Day, Membership, Player, PlayerFlag, Team, User,
+    Base, ConnectVerification, Day, Membership, Player, PlayerAvatar, PlayerFlag, Team, User,
     migrate_players, migrate_users, write_session,
 )
 from .scoring import dilute
 from .seed import seed_demo
-from .store import board, import_day, player_flags, reset_challenge, reveal_board, total_standings
+from .store import (
+    board, import_day, player_flags, reset_challenge, reveal_board, total_standings,
+    update_linked_identity,
+)
 
 
 DEFAULT_ORGANIZER_ID = "64804d254d58427977b51bf1"
@@ -108,7 +114,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
         SESSION_COOKIE_SAMESITE="Lax",
         PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
         GEOGUESSR_COOKIE_CONFIGURED=bool(cookie),
-        MAX_CONTENT_LENGTH=32 * 1024,
+        MAX_CONTENT_LENGTH=AVATAR_LIMIT + 32 * 1024,
     )
     engine = create_engine(
         url, pool_pre_ping=True, hide_parameters=True,
@@ -289,7 +295,18 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                 viewer = connected_user(db)
                 if viewer is None:
                     abort(403)
+                submitted_name = request.form.get("display_name")
+                upload = request.files.get("avatar_upload")
+                clear_avatar = request.form.get("clear_avatar") == "1"
+                custom_url = request.form.get("custom_avatar_url", "")
+                image_data = mime_type = None
                 try:
+                    name = parse_display_name(submitted_name) if submitted_name else None
+                    if upload is not None and upload.filename:
+                        image_data = upload.stream.read(AVATAR_LIMIT + 1)
+                        mime_type = parse_avatar_upload(image_data)
+                    elif custom_url and not clear_avatar:
+                        custom_url = parse_avatar_url(custom_url)
                     pronouns, flags = parse_preferences(
                         request.form.get("pronouns", ""), request.form.get("custom_pronouns", ""),
                         request.form.getlist("flags"),
@@ -297,6 +314,22 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                 except ValueError as error:
                     abort(400, str(error))
                 player = db.get(Player, viewer.geoguessr_user_id)
+                if submitted_name is not None:
+                    linked_name = player.geoguessr_name
+                    player.custom_display_name = name is not None and (
+                        linked_name is None or name != linked_name.strip()
+                    )
+                    player.display_name = (
+                        name if player.custom_display_name else linked_name or player.display_name
+                    )
+                if image_data is not None:
+                    db.merge(PlayerAvatar(
+                        player_id=player.user_id, mime_type=mime_type, image_data=image_data,
+                        content_hash=hashlib.sha256(image_data).hexdigest(),
+                    ))
+                elif clear_avatar or custom_url:
+                    db.execute(delete(PlayerAvatar).where(PlayerAvatar.player_id == player.user_id))
+                    player.custom_avatar_url = None if clear_avatar else custom_url
                 player.pronouns = pronouns
                 db.execute(delete(PlayerFlag).where(PlayerFlag.player_id == player.user_id))
                 db.add_all(PlayerFlag(player_id=player.user_id, flag_id=flag_id) for flag_id in flags)
@@ -307,6 +340,19 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             if viewer is None:
                 return redirect(url_for("connect"))
             return render_template("profile.html")
+
+    @app.get("/avatars/<user_id>")
+    def avatar_image(user_id):
+        with Session(engine) as db:
+            upload = db.get(PlayerAvatar, user_id)
+            if upload is None:
+                abort(404)
+            response = Response(upload.image_data, mimetype=upload.mime_type)
+            response.set_etag(upload.content_hash)
+        response.cache_control.public = True
+        response.cache_control.max_age = 300
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response.make_conditional(request)
 
     @app.after_request
     def protect_private_cache(response):
@@ -355,9 +401,12 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                 chosen = tuple(db.scalars(select(PlayerFlag.flag_id).where(
                     PlayerFlag.player_id == player.user_id
                 )))
+                upload_hash = db.scalar(select(PlayerAvatar.content_hash).where(
+                    PlayerAvatar.player_id == player.user_id
+                ))
                 account = AccountView(
                     state="connected", player=player,
-                    avatar=account_avatar(player.display_name, player.avatar_url),
+                    avatar=player_avatar(player, upload_hash),
                     organizer=account_is_admin(user), chosen=chosen, presets=PRONOUN_PRESETS,
                 )
             elif session.get("admin") and not session.get("geoguessr_verified"):
@@ -447,9 +496,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             if player is None:
                 player = Player(user_id=profile_id)
                 db.add(player)
-            player.display_name = nick
-            if avatar_url:
-                player.avatar_url = avatar_url
+            update_linked_identity(player, nick, avatar_url)
             db.flush()
             user = db.scalar(select(User).where(User.geoguessr_user_id == profile_id))
             if user is None:

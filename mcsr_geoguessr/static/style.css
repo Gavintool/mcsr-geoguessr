@@ -405,6 +405,13 @@ summary { cursor: pointer; }
 .flag-option label { margin: 0; color: var(--ink); font: inherit; text-transform: none; letter-spacing: 0; }
 .flag-option input { accent-color: var(--accent); margin-inline-end: 0.35rem; }
 .profile-row { margin-top: 1rem; }
+.linked-username { margin-top: 0; overflow-wrap: anywhere; }
+.linked-username strong { color: var(--ink); font-weight: 500; margin-inline-start: 0.35rem; }
+.picture-settings { margin: 1.5rem 0; padding-top: 0.75rem; border-top: 1px solid var(--rule); }
+.picture-settings h2 { font-size: 1.1rem; margin-bottom: 0.65rem; }
+.picture-settings .account-avatar { margin-bottom: 0.75rem; }
+.picture-settings input[type="file"] { display: block; width: 100%; color: var(--ink); font: inherit; }
+.picture-settings .clear-picture { margin-top: 0.65rem; }
 .board table th, .board table td { padding-block: 0.47rem; }
 
 .masthead {
@@ -426,7 +433,7 @@ summary { cursor: pointer; }
 }
 .account-menu > summary { color: var(--muted); }
 .account-menu > summary:hover { color: var(--accent); }
-.account-menu > .account-avatar {
+.account-avatar {
   display: grid;
   place-items: center;
   width: 2.65rem;

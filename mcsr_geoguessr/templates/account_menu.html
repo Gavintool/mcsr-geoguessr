@@ -1,4 +1,4 @@
-{% from "preferences.html" import preferences with context %}
+{% from "preferences.html" import avatar_content, preferences with context %}
 <div class="account-control" data-account-state="{{ account.state }}">
   {% if account.state == "guest" %}
     <a href="{{ url_for('connect') }}">Connect GeoGuessr</a>
@@ -6,11 +6,7 @@
   <details class="account-menu">
     {% if account.avatar %}
       <summary class="account-avatar" aria-label="{{ account.avatar.alt }}">
-        {% if account.avatar.kind == "image" %}
-          <img src="{{ account.avatar.src }}" alt="{{ account.avatar.alt }}" referrerpolicy="no-referrer">
-        {% else %}
-          <span aria-hidden="true">{{ account.avatar.letters }}</span>
-        {% endif %}
+        {{ avatar_content(account.avatar) }}
       </summary>
     {% else %}
       <summary>Appearance</summary>

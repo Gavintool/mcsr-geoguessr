@@ -1,8 +1,10 @@
+import base64
 import json
 import re
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
+from io import BytesIO
 from threading import Barrier
 from unittest.mock import Mock
 
@@ -10,12 +12,15 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from mcsr_geoguessr.account import AVATAR_LIMIT, parse_display_name
 from mcsr_geoguessr.app import CONNECT_ATTEMPTS, DEFAULT_ORGANIZER_ID, create_app
 from mcsr_geoguessr.geoguessr import ImportError as RankingsError, parse_challenge, parse_rankings
 from mcsr_geoguessr.models import (
-    ConnectVerification, Day, DayLocation, Membership, Player, Result, ResultRound, Team, User,
+    ConnectVerification, Day, DayLocation, Membership, Player, PlayerAvatar, Result, ResultRound, Team, User,
+    write_session,
 )
 from mcsr_geoguessr.scoring import dilute, team_day_score
+from mcsr_geoguessr.store import import_day
 
 DATE = "2026-11-29"
 LINK = "https://www.geoguessr.com/challenge/sample"
@@ -995,6 +1000,10 @@ def test_startup_adds_pronouns_and_avatar_to_existing_players(setup_app):
     with engine.begin() as db:
         db.exec_driver_sql("ALTER TABLE players DROP COLUMN pronouns")
         db.exec_driver_sql("ALTER TABLE players DROP COLUMN avatar_url")
+        db.exec_driver_sql("ALTER TABLE players DROP COLUMN geoguessr_name")
+        db.exec_driver_sql("ALTER TABLE players DROP COLUMN custom_display_name")
+        db.exec_driver_sql("ALTER TABLE players DROP COLUMN custom_avatar_url")
+        db.exec_driver_sql("DROP TABLE player_avatars")
         db.exec_driver_sql("INSERT INTO players (user_id, display_name) VALUES ('runner', 'Runner')")
     engine.dispose()
     app = create_app()
@@ -1002,6 +1011,9 @@ def test_startup_adds_pronouns_and_avatar_to_existing_players(setup_app):
         player = db.get(Player, "runner")
         assert player.display_name == "Runner" and player.pronouns is None
         assert player.avatar_url is None
+        assert player.geoguessr_name == "Runner" and not player.custom_display_name
+        assert player.custom_avatar_url is None
+        assert db.get(PlayerAvatar, "runner") is None
 
 
 def test_board_preview_links_to_full_daily_rankings(setup_app):
@@ -1018,3 +1030,130 @@ def test_board_preview_links_to_full_daily_rankings(setup_app):
     full_page = client.get(path + "/leaderboards")
     assert b"Runner 11" in full_page.data
     assert f'href="{path}?player=runner-11#locations"'.encode() in full_page.data
+
+
+@pytest.mark.parametrize("name", ["", "   ", "x" * 41, "a\tb", "a\u200db", " OrGaNiZeR ", "ADMIN"])
+def test_display_name_parser_rejects_invalid_names(name):
+    with pytest.raises(ValueError):
+        parse_display_name(name)
+
+
+def test_custom_display_name_survives_import_and_reconnect(spoilers, profiles):
+    app, _, runner, _, _, guest, historical, _ = spoilers
+    engine = app.extensions["scoreboard_db"]
+
+    for path in ("/", "/profile"):
+        page = runner.get(path).data
+        for field in ("display_name", "avatar_upload", "custom_avatar_url", "clear_avatar"):
+            assert f'name="{field}"'.encode() in page
+        assert b'enctype="multipart/form-data"' in page
+        assert b"GeoGuessr username" in page and b"Runner" in page
+    assert b'name="display_name"' not in guest.get("/").data
+
+    def save(name):
+        return runner.post("/profile", data={
+            "csrf": csrf(runner, "/profile"), "display_name": name,
+        })
+
+    assert save("  Daily Runner  ").status_code == 303
+    for name in ("   ", "x" * 41, "Bad\u200bName", "organizer", "Admin"):
+        assert save(name).status_code == 400
+    board = guest.get("/").data
+    assert re.search(rb"<li>\s*Daily Runner", board)
+    assert re.search(rb"<td>\s*Daily Runner", board)
+    assert b"Daily Runner" in guest.get("/leaderboards").data
+
+    rankings = parse_rankings([
+        {"userId": "runner", "playerName": "Imported Runner", "totalScore": 5009},
+        {"userId": "other", "playerName": "Imported Other", "totalScore": 919},
+    ])
+    with write_session(engine) as db:
+        import_day(db, historical, parse_challenge(LINK), rankings)
+    with Session(engine) as db:
+        player = db.get(Player, "runner")
+        assert (player.display_name, player.geoguessr_name) == ("Daily Runner", "Imported Runner")
+        other = db.get(Player, "other")
+        assert (other.display_name, other.geoguessr_name) == ("Imported Other", "Imported Other")
+
+    profiles["runner"]["nick"] = "Reconnected Runner"
+    connect(runner, profiles)
+    page = runner.get("/profile").data
+    assert b'value="Daily Runner"' in page and b"Reconnected Runner" in page
+    assert save("").status_code == 303
+    assert save("Daily Runner").status_code == 303
+    assert save("  Reconnected Runner  ").status_code == 303
+    with Session(engine) as db:
+        player = db.get(Player, "runner")
+        assert player.display_name == player.geoguessr_name == "Reconnected Runner"
+        assert not player.custom_display_name
+
+    assert save("Daily Runner").status_code == 303
+    assert save("").status_code == 303
+    with Session(engine) as db:
+        player = db.get(Player, "runner")
+        assert player.display_name == "Reconnected Runner" and not player.custom_display_name
+
+
+def test_custom_avatar_upload_url_and_clear(spoilers, profiles):
+    app, _, runner, _, _, guest, historical, _ = spoilers
+    engine = app.extensions["scoreboard_db"]
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRZkAAAAASUVORK5CYII="
+    )
+    avatar_url = "https://example.org/avatar.png"
+    pin_url = "https://images.geoguessr.com/pins/runner.png"
+    imported_pin = "https://images.geoguessr.com/pins/new.png"
+
+    def save(**fields):
+        return runner.post("/profile", data={"csrf": csrf(runner, "/profile"), **fields})
+
+    assert save(custom_avatar_url=avatar_url).status_code == 303
+    assert save(custom_avatar_url="").status_code == 303
+    assert f'src="{avatar_url}"'.encode() in runner.get("/").data
+    assert save(avatar_upload=(BytesIO(png), "avatar.png", "text/plain"),
+                custom_avatar_url="javascript:ignored", clear_avatar="1",
+                display_name="Daily Runner", pronouns="they/them").status_code == 303
+
+    with Session(engine) as db:
+        upload = db.get(PlayerAvatar, "runner")
+        assert upload.image_data == png and upload.mime_type == "image/png"
+        version = upload.content_hash
+    path = f"/avatars/runner?v={version}"
+    assert path.encode() in runner.get("/").data
+    assert path.encode() in runner.get("/profile").data
+    image = guest.get(path)
+    assert image.data == png and image.mimetype == "image/png"
+    assert image.cache_control.public and image.cache_control.max_age == 300
+    assert image.headers["X-Content-Type-Options"] == "nosniff"
+    assert guest.get(path, headers={"If-None-Match": image.headers["ETag"]}).status_code == 304
+
+    for unsafe in ("http://example.org/a", "javascript:alert(1)", "data:image/png;base64,x",
+                   "file:///a.png", "https://user:pass@example.org/a", "https://example.org/a b",
+                   "https://example.org/a\\b", "https://example.org/a\u200b", "https://" + "x" * 2048):
+        assert save(custom_avatar_url=unsafe, display_name="Changed").status_code == 400
+    for invalid in (b"<svg/>", b"<html>image</html>", png + b"x" * AVATAR_LIMIT):
+        assert save(avatar_upload=(BytesIO(invalid), "avatar.png"), display_name="Changed").status_code == 400
+    page = runner.get("/profile").data
+    assert all(value in page for value in (path.encode(), b'value="Daily Runner"', b'value="they/them" selected'))
+
+    profiles["runner"]["pin"] = {"url": pin_url}
+    connect(runner, profiles)
+    with Session(engine) as db:
+        assert db.get(Player, "runner").avatar_url == pin_url
+    items = [round_item("runner", 5009)]
+    items[0]["game"]["player"]["pin"] = {"url": imported_pin}
+    with write_session(engine) as db:
+        import_day(db, historical, parse_challenge(LINK), parse_rankings(items))
+    assert path.encode() in runner.get("/").data
+
+    assert save(custom_avatar_url=avatar_url).status_code == 303
+    assert guest.get(path).status_code == 404
+    assert f'src="{avatar_url}"'.encode() in runner.get("/").data
+    assert save(clear_avatar="1", custom_avatar_url=avatar_url).status_code == 303
+    assert f'src="{imported_pin}"'.encode() in runner.get("/").data
+    with write_session(engine) as db:
+        db.get(Player, "runner").avatar_url = None
+    assert save(avatar_upload=(BytesIO(png), "avatar.png")).status_code == 303
+    assert save(clear_avatar="1").status_code == 303
+    assert guest.get(path).status_code == 404
+    assert b'>DR</span>' in runner.get("/").data

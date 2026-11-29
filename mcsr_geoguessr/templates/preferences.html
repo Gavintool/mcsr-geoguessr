@@ -1,8 +1,36 @@
 {% from "standings.html" import flag_icon with context %}
+{% macro avatar_content(avatar) %}
+  {% if avatar.kind == "image" %}
+    <img src="{{ avatar.src }}" alt="{{ avatar.alt }}" referrerpolicy="no-referrer">
+  {% else %}
+    <span aria-hidden="true">{{ avatar.letters }}</span>
+  {% endif %}
+{% endmacro %}
 {% macro preferences(account, prefix='', next_path='') %}
-  <form method="post" action="{{ url_for('profile') }}">
+  <form method="post" action="{{ url_for('profile') }}" enctype="multipart/form-data">
     {% if next_path %}<input type="hidden" name="next" value="{{ next_path }}">{% endif %}
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <p class="note linked-username">GeoGuessr username <strong>{{ account.player.geoguessr_name or 'Unavailable' }}</strong></p>
+    <label for="{{ prefix }}display-name">Display name</label>
+    <input id="{{ prefix }}display-name" type="text" name="display_name" maxlength="40"
+      value="{{ account.player.display_name if account.player.custom_display_name else '' }}"
+      placeholder="{{ account.player.display_name }}" aria-describedby="{{ prefix }}display-name-note">
+    <p id="{{ prefix }}display-name-note" class="note">Leave blank to use your GeoGuessr username.</p>
+    <div class="picture-settings" role="group" aria-labelledby="{{ prefix }}picture-heading">
+      <h2 id="{{ prefix }}picture-heading">Profile picture</h2>
+      <span class="account-avatar" role="img" aria-label="Current profile picture for {{ account.player.display_name }}">
+        {{ avatar_content(account.avatar) }}
+      </span>
+      <label for="{{ prefix }}avatar-upload">Upload an image</label>
+      <input id="{{ prefix }}avatar-upload" type="file" name="avatar_upload"
+        accept="image/jpeg,image/png,image/webp" aria-describedby="{{ prefix }}avatar-upload-note">
+      <p id="{{ prefix }}avatar-upload-note" class="note">JPEG, PNG or WebP up to 512 KiB.</p>
+      <label for="{{ prefix }}custom-avatar-url">Image URL</label>
+      <input id="{{ prefix }}custom-avatar-url" type="url" name="custom_avatar_url" maxlength="2048"
+        placeholder="https://" aria-describedby="{{ prefix }}avatar-url-note">
+      <p id="{{ prefix }}avatar-url-note" class="note">Leave blank to keep your current picture.</p>
+      <label class="check clear-picture"><input type="checkbox" name="clear_avatar" value="1"> Remove custom picture</label>
+    </div>
     <label for="{{ prefix }}pronouns">Pronouns</label>
     <select name="pronouns" id="{{ prefix }}pronouns">
       <option value="">None</option>
