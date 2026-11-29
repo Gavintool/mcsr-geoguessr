@@ -17,11 +17,26 @@
     <fieldset class="flag-picker">
       <legend>Pride flags</legend>
       <div class="flag-options">
-        {% for flag_id, flag in flag_registry.items() %}
+        {% for flag_id, flag in flag_registry.items() if flag.group == 'pride' %}
           <div class="flag-option">
             <label><input type="checkbox" name="flags" value="{{ flag_id }}"{% if flag_id in account.chosen %} checked{% endif %}>
               {{ flag_icon(flag_id, false) }} {{ flag.label }}</label>
             <a class="note" href="{{ flag.source }}" aria-label="Source for {{ flag.label }}">Source</a>
+          </div>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <fieldset class="flag-picker country-flags">
+      <legend>Country and territory flags</legend>
+      <div class="flag-search" hidden>
+        <label for="{{ prefix }}flag-search">Filter by name or code</label>
+        <input type="search" id="{{ prefix }}flag-search">
+      </div>
+      <div class="flag-options">
+        {% for flag_id, flag in flag_registry.items()|sort(attribute='1.label') if flag.group == 'country' %}
+          <div class="flag-option" data-flag="{{ flag_id }}">
+            <label><input type="checkbox" name="flags" value="{{ flag_id }}"{% if flag_id in account.chosen %} checked{% endif %}>
+              {{ flag_icon(flag_id, false) }} {{ flag.label }}</label>
           </div>
         {% endfor %}
       </div>

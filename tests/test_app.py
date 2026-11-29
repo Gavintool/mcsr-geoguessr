@@ -904,7 +904,14 @@ def test_profile_preferences_set_change_clear_and_reject_invalid(spoilers):
     assert guest.post("/profile", data={"csrf": csrf(guest, "/connect")}).status_code == 403
     page = runner.get("/profile")
     assert page.headers["Cache-Control"] == "no-store"
-    assert b"Intersex-inclusive Progress Pride" in page.data
+    flag_pickers = re.findall(rb'<fieldset\b[^>]*>\s*<legend>([^<]+)</legend>(.*?)</fieldset>', page.data, re.S)
+    assert [legend for legend, options in flag_pickers][:2] == [b"Pride flags", b"Country and territory flags"]
+    pride_picker, country_picker = (options for legend, options in flag_pickers[:2])
+    assert b"Intersex-inclusive Progress Pride" in pride_picker
+    assert b"https://commons.wikimedia.org/" in pride_picker
+    for flag_id in (b"us", b"hk", b"xk", b"gb-nir"):
+        assert b'name="flags" value="' + flag_id + b'"' in country_picker
+        assert b"https://flagcdn.com/" + flag_id + b".svg" in country_picker
 
     def save(**fields):
         return runner.post("/profile", data={"csrf": csrf(runner, "/profile"), **fields})
@@ -917,19 +924,26 @@ def test_profile_preferences_set_change_clear_and_reject_invalid(spoilers):
         response = save(next=unsafe)
         assert response.status_code == 303 and response.location == "/profile"
 
-    assert save(pronouns="they/them", flags=["rainbow", "intersex", "intersex"]).status_code == 303
+    flags = ["rainbow", "intersex", "intersex", "us", "hk"]
+    assert save(pronouns="they/them", flags=flags).status_code == 303
     page = runner.get("/profile")
     assert b'value="they/them" selected' in page.data
-    assert b'value="intersex" checked' in page.data and b'value="rainbow" checked' in page.data
+    for flag_id in set(flags):
+        assert f'value="{flag_id}" checked'.encode() in page.data
     for path in ("/", f"/days/{historical}/leaderboards"):
         public_page = guest.get(path).data
-        assert re.search(rb'Runner <span class="pronouns">they/them</span>\s+<img', public_page)
-        assert b"/static/flags/intersex.svg" in public_page
+        player_line = re.search(
+            rb'Runner <span class="pronouns">they/them</span>(\s*<img[^>]*>\s*)+', public_page,
+        )[0]
+        assert b"/static/flags/intersex.svg" in player_line
+        assert b"https://flagcdn.com/us.svg" in player_line
+        assert b"https://flagcdn.com/hk.svg" in player_line
     assert b'/static/flags/rainbow.svg' in runner.get("/?player=runner").data
 
-    for invalid in (dict(flags=["unknown"]), dict(custom_pronouns="a\x7fb"), dict(custom_pronouns="x" * 33)):
+    for invalid in (dict(flags=["us", "zz"]), dict(custom_pronouns="a\x7fb"), dict(custom_pronouns="x" * 33)):
         assert save(**invalid).status_code == 400
-        assert b'value="rainbow" checked' in runner.get("/profile").data
+        preserved = runner.get("/profile").data
+        assert b'value="rainbow" checked' in preserved and b'value="hk" checked' in preserved
     assert save(custom_pronouns="  ze/zir  ", flags=["queer"]).status_code == 303
     changed = runner.get("/profile").data
     assert b'value="ze/zir"' in changed and b'value="queer" checked' in changed

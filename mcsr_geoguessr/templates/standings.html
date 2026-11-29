@@ -1,7 +1,8 @@
 {% macro flag_icon(flag_id, labelled=true) %}
   {% set flag = flag_registry.get(flag_id) %}
   {% if flag %}
-    <img class="pride-flag" src="{{ url_for('static', filename='flags/' ~ flag_id ~ '.svg') }}"
+    {% set image_url = url_for('static', filename='flags/' ~ flag_id ~ '.svg') if flag.group == 'pride' else flag.source %}
+    <img class="flag-icon" src="{{ image_url }}"{% if not labelled and flag.group == 'country' %} loading="lazy"{% endif %}
       alt="{{ flag.label if labelled else '' }}"{% if labelled %} title="{{ flag.label }}"{% endif %}>
   {% endif %}
 {% endmacro %}

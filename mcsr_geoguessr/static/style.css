@@ -219,7 +219,7 @@ footer {
 footer a { color: var(--muted); }
 
 label { display: block; font-size: 0.72rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); font-weight: 500; margin: 0 0 0.35rem; }
-input[type="text"], input[type="password"], input[type="date"], input[type="url"], select {
+input[type="text"], input[type="password"], input[type="date"], input[type="url"], input[type="search"], select {
   width: 100%;
   font: inherit;
   background: transparent;
@@ -387,7 +387,7 @@ summary { cursor: pointer; }
 .contributions li { margin: 0.2rem 0; }
 .contributions a { margin-inline-start: 0.35rem; }
 .pronouns { font-size: 0.85em; color: var(--muted); white-space: nowrap; }
-.pride-flag { width: 1.12rem; height: 0.7rem; vertical-align: baseline; object-fit: fill; }
+.flag-icon { width: 1.12rem; height: 0.7rem; vertical-align: baseline; object-fit: fill; }
 .flag-picker { margin: 1.5rem 0; padding: 0.75rem 0; border: 0; border-top: 1px solid var(--rule); }
 .flag-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 0 1.2rem; }
 .flag-option {
@@ -398,6 +398,10 @@ summary { cursor: pointer; }
   padding: 0.38rem 0;
   border-bottom: 1px solid var(--rule);
 }
+.country-flags .flag-options { max-height: 16rem; overflow-y: auto; }
+.country-flags .flag-option[hidden] { display: none; }
+.flag-search { margin-bottom: 0.5rem; }
+.flag-search input { width: 100%; }
 .flag-option label { margin: 0; color: var(--ink); font: inherit; text-transform: none; letter-spacing: 0; }
 .flag-option input { accent-color: var(--accent); margin-inline-end: 0.35rem; }
 .profile-row { margin-top: 1rem; }

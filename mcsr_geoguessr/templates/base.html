@@ -50,6 +50,20 @@
       }));
       appearance.hidden = false;
 
+      document.querySelectorAll(".country-flags").forEach(picker => {
+        const search = picker.querySelector(".flag-search");
+        const input = search.querySelector("input");
+        const options = picker.querySelectorAll("[data-flag]");
+        input.addEventListener("input", () => {
+          const query = input.value.trim().toLowerCase();
+          options.forEach(option => {
+            option.hidden = option.dataset.flag !== query &&
+              !option.textContent.toLowerCase().includes(query);
+          });
+        });
+        search.hidden = false;
+      });
+
       const accountMenu = document.querySelector(".account-menu");
       document.addEventListener("click", event => {
         if (accountMenu.open && !accountMenu.contains(event.target)) accountMenu.open = false;
