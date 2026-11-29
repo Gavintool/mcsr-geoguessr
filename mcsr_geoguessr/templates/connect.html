@@ -3,7 +3,7 @@
 {% block heading %}
   <h1>Connect GeoGuessr</h1>
   {% if not verification %}
-    <p class="subhead">Paste your GeoGuessr profile URL or user ID. You’ll get a short code to place in your Personal Bio to prove you control the account.</p>
+    <p class="subhead">A short code goes in your GeoGuessr bio. That confirms the account is yours.</p>
   {% endif %}
 {% endblock %}
 {% block content %}
@@ -17,7 +17,7 @@
     </ol>
     <form method="post" action="{{ url_for('verify_connect') }}">
       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-      <button type="submit">Verify bio</button>
+      <button class="primary" type="submit">Verify bio</button>
     </form>
   {% endif %}
   <form method="post" class="{% if verification %}restart-connect{% endif %}">

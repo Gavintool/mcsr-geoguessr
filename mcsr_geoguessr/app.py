@@ -190,6 +190,15 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             return db.get(User, session["user_id"])
         return None
 
+    def account_is_admin(user):
+        return user is not None and (user.is_admin or user.geoguessr_user_id == organizer_id)
+
+    def session_is_admin(db):
+        # Emergency key login has no verified GeoGuessr account.
+        if session.get("admin") and not session.get("geoguessr_verified"):
+            return True
+        return account_is_admin(connected_user(db))
+
     @app.get("/")
     @app.get("/days/<day>")
     def public(day=None):
@@ -210,10 +219,10 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
         with Session(engine) as db:
             entry = db.get(Day, current_day)
             teams, rankings = board(db, current_day)
+            viewer = connected_user(db)
             return render_template(
                 "public.html", day=current_day, entry=entry, teams=teams, rankings=rankings,
-                viewer=connected_user(db),
-                organizer=bool(session.get("admin")),
+                viewer=viewer, organizer=session_is_admin(db),
             )
 
     @app.after_request
@@ -239,8 +248,9 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     def require_admin():
         if header_auth():
             return
-        if not session.get("admin"):
-            abort(403, "Organizer login required.")
+        with Session(engine) as db:
+            if not session_is_admin(db):
+                abort(403, "Organizer login required.")
         require_csrf()
 
     def require_csrf():
@@ -336,16 +346,19 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             if user is None:
                 user = User(geoguessr_user_id=profile_id, status="pending")
                 db.add(user)
-            organizer = profile_id == organizer_id
+            organizer = profile_id == organizer_id or user.is_admin
             if organizer:
                 user.status = "approved"
+            if profile_id == organizer_id:
+                user.is_admin = True
             db.flush()
             user_id, approved = user.id, user.status == "approved"
+            admin_account = user.is_admin
         session.clear()
         session.permanent = True
         session["user_id"] = user_id
         session["geoguessr_verified"] = True
-        if organizer:
+        if admin_account:
             session["admin"] = True
         flash("GeoGuessr connected. You can remove the code from your bio.")
         return redirect(url_for("public" if approved else "request_access"), code=303)
@@ -367,15 +380,17 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     @app.get("/admin")
     def admin():
         configured = bool(admin_key)
-        logged_in = session.get("admin") or header_auth()
-        context = {
-            "configured": configured,
-            "logged_in": logged_in,
-            "organizer": bool(session.get("admin")),
-            "csrf": csrf_token() if configured or logged_in else "",
-        }
-        if logged_in:
-            with Session(engine) as db:
+        with Session(engine) as db:
+            session_admin = session_is_admin(db)
+            logged_in = session_admin or header_auth()
+            context = {
+                "configured": configured,
+                "logged_in": logged_in,
+                "organizer": session_admin,
+                "organizer_id": organizer_id,
+                "csrf": csrf_token() if configured or logged_in else "",
+            }
+            if logged_in:
                 day = today()
                 context.update(
                     day=day,
@@ -463,6 +478,8 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                 abort(404)
             if action == "deny":
                 user.status = "denied"
+                if user.geoguessr_user_id != organizer_id:
+                    user.is_admin = False
                 flash("Access denied.")
             else:
                 user.status = "approved"
@@ -475,6 +492,31 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                         flash("Access granted. Create a team first to assign this user.")
                         return redirect(url_for("admin"), code=303)
                 flash("Access granted.")
+        return redirect(url_for("admin"), code=303)
+
+    @app.post("/admin/admins")
+    def set_admin_access():
+        require_admin()
+        action = request.form.get("action")
+        if action not in {"grant", "remove"}:
+            abort(400, "Choose whether to grant or remove admin access.")
+        try:
+            user_id = int(request.form.get("user_id", ""))
+            if not 0 < user_id < 2**31:
+                raise ValueError
+        except (TypeError, ValueError):
+            abort(400, "Select a connected account.")
+        with write_session(engine) as db:
+            user = db.get(User, user_id)
+            if user is None:
+                abort(404, "Account not found.")
+            if action == "remove" and user.geoguessr_user_id == organizer_id:
+                flash("The configured organizer keeps admin access.")
+                return redirect(url_for("admin"), code=303)
+            user.is_admin = action == "grant"
+            if user.is_admin:
+                user.status = "approved"
+            flash("Admin access granted." if user.is_admin else "Admin access removed.")
         return redirect(url_for("admin"), code=303)
 
     @app.post("/admin/challenge")

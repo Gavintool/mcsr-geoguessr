@@ -365,6 +365,86 @@ def test_organizer_connect_without_emergency_key(profiles, monkeypatch):
     assert b"Emergency organizer login" not in dashboard
     assert client.post("/admin/teams").status_code == 403
     assert client.post("/admin/teams", data={"name": "Gold", "csrf": csrf(client)}).status_code == 303
+    assert b'target="_blank"' in page.data
+    assert b'rel="noopener"' in page.data
+    assert b'target="_blank"' in dashboard
+
+
+def test_admin_can_grant_and_remove_admin_access(setup_app, profiles, monkeypatch):
+    monkeypatch.setenv("SEED_DEMO", "1")
+    app = create_app()
+    owner, runner, stranger = app.test_client(), app.test_client(), app.test_client()
+    connect(owner, profiles, DEFAULT_ORGANIZER_ID)
+    assert b"Access requested" in connect(runner, profiles).data
+    engine = app.extensions["scoreboard_db"]
+    with Session(engine) as db:
+        runner_row = db.scalar(select(User).where(User.geoguessr_user_id == "runner"))
+        owner_row = db.scalar(select(User).where(User.geoguessr_user_id == DEFAULT_ORGANIZER_ID))
+        runner_id, owner_id = runner_row.id, owner_row.id
+        assert runner_row.is_admin is False
+        assert owner_row.is_admin is True
+
+    grant = {"user_id": runner_id, "action": "grant"}
+    assert stranger.post("/admin/admins", data={**grant, "csrf": csrf(stranger)}).status_code == 403
+    assert runner.post("/admin/admins", data={**grant, "csrf": csrf(runner, "/request-access")}).status_code == 403
+    assert b"Save and refresh rankings" not in runner.get("/admin").data
+
+    granted = owner.post("/admin/admins", data={**grant, "csrf": csrf(owner)}, follow_redirects=True)
+    assert b"Admin access granted." in granted.data
+    assert b"Every connected account already has admin access." in granted.data
+    with Session(engine) as db:
+        user = db.get(User, runner_id)
+        assert user.is_admin is True
+        assert user.status == "approved"
+    board = runner.get("/")
+    assert b'target="_blank"' in board.data
+    assert b"exampletoken" in board.data
+    assert b"Save and refresh rankings" in runner.get("/admin").data
+    assert runner.post("/admin/teams", data={"name": "Gold", "csrf": csrf(runner)}).status_code == 303
+
+    removed = owner.post("/admin/admins", data={
+        "user_id": runner_id, "action": "remove", "csrf": csrf(owner),
+    }, follow_redirects=True)
+    assert b"Admin access removed." in removed.data
+    with Session(engine) as db:
+        assert db.get(User, runner_id).is_admin is False
+        assert db.get(User, runner_id).status == "approved"
+    assert b"Save and refresh rankings" not in runner.get("/admin").data
+    assert b"exampletoken" in runner.get("/").data
+    assert b">Settings</a>" not in runner.get("/").data
+
+    kept = owner.post("/admin/admins", data={
+        "user_id": owner_id, "action": "remove", "csrf": csrf(owner),
+    }, follow_redirects=True)
+    assert b"configured organizer keeps admin access" in kept.data
+    with Session(engine) as db:
+        assert db.get(User, owner_id).is_admin is True
+
+    owner.post(f"/admin/users/{runner_id}/grant", data={"csrf": csrf(owner)})
+    owner.post("/admin/admins", data={**grant, "csrf": csrf(owner)})
+    owner.post(f"/admin/users/{runner_id}/deny", data={"csrf": csrf(owner)})
+    with Session(engine) as db:
+        denied = db.get(User, runner_id)
+        assert denied.status == "denied"
+        assert denied.is_admin is False
+    denied_page = runner.get("/").data
+    assert b"Access denied" in denied_page
+    assert b"exampletoken" not in denied_page
+
+
+def test_startup_adds_admin_column(setup_app):
+    first = create_app()
+    engine = first.extensions["scoreboard_db"]
+    with engine.begin() as db:
+        db.exec_driver_sql("ALTER TABLE users DROP COLUMN is_admin")
+        db.exec_driver_sql("INSERT INTO players VALUES ('runner', 'Runner')")
+        db.exec_driver_sql("INSERT INTO users (geoguessr_user_id, status) VALUES ('runner', 'approved')")
+    engine.dispose()
+    app = create_app()
+    with Session(app.extensions["scoreboard_db"]) as db:
+        user = db.scalar(select(User))
+        assert user.is_admin is False
+        assert user.status == "approved"
 
 
 def test_theme_and_public_access_without_keys(profiles, monkeypatch):

@@ -22,7 +22,9 @@ Choose **Connect GeoGuessr** and enter your profile URL or user ID. Open your Ge
 
 New players enter the organizer’s review queue. The request-access page shows your status, and the board reveals the challenge link after approval.
 
-The organizer connects with [GeoGuessr account `64804d254d58427977b51bf1`](https://www.geoguessr.com/user/64804d254d58427977b51bf1). The verified account automatically gets challenge access and the organizer dashboard. If `ADMIN_KEY` is configured, **Emergency organizer login** is available on `/admin`. HTTP clients can also use `X-Admin-Key` or `Authorization: Bearer …` with that key.
+The organizer connects with [GeoGuessr account `64804d254d58427977b51bf1`](https://www.geoguessr.com/user/64804d254d58427977b51bf1). The verified account automatically gets challenge access and the organizer dashboard. In **Settings** on that dashboard, an admin can grant or remove admin access for any other connected account. The configured organizer cannot be removed. Denying challenge access also removes admin access. If `ADMIN_KEY` is configured, **Emergency organizer login** is available on `/admin`. HTTP clients can also use `X-Admin-Key` or `Authorization: Bearer …` with that key.
+
+Challenge links open in a new tab. The scoreboard stays where it is.
 
 **Grant** assigns an unassigned player to a randomly selected existing team. If there are no teams, the player is approved and stays unassigned. After a team exists, grant again or assign the player manually. Repeated approval keeps existing assignments, and denial revokes challenge access while preserving membership. Team edits apply across dates because scoring uses current membership.
 

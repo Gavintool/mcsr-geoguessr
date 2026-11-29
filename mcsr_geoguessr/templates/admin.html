@@ -29,7 +29,7 @@
     <section>
       <h2>Today’s challenge</h2>
       {% if entry and entry.challenge_url %}
-        <p class="challenge-url"><a href="{{ entry.challenge_url }}">{{ entry.challenge_url }}</a></p>
+        <p class="challenge-url"><a href="{{ entry.challenge_url }}" target="_blank" rel="noopener">{{ entry.challenge_url }}<span class="offscreen"> (opens in a new tab)</span></a></p>
       {% else %}
         <p class="note">No challenge saved for today.</p>
       {% endif %}
@@ -39,34 +39,80 @@
         {% if not entry or not entry.challenge_token %}
           <form method="post" action="{{ url_for('manage_daily', action='create') }}">
             {{ form_token() }}
-            <button type="submit">Create today’s challenge</button>
+            <button class="primary" type="submit">Create today’s challenge</button>
           </form>
         {% else %}
           <form method="post" action="{{ url_for('manage_daily', action='refresh') }}">
             {{ form_token() }}
-            <button type="submit">Refresh rankings</button>
+            <button class="primary" type="submit">Refresh rankings</button>
           </form>
         {% endif %}
       </div>
       <details>
         <summary>Reset day</summary>
-        <p class="note">Resetting a day deletes its saved challenge link and rankings and keeps players and teams.
-          After resetting today, you can create a new 10-round NMPZ 30s challenge on A Rainbolt World.</p>
+        <p class="note">Deletes that date’s challenge link and rankings. Players and teams stay. You can then create a new 10-round NMPZ challenge.</p>
         <form method="post" action="{{ url_for('reset_day') }}">
           {{ form_token() }}
           <div class="row">
             <label for="reset-day">Date</label>
             <input id="reset-day" name="day" type="date" value="{{ day.isoformat() }}" required>
           </div>
-          <p><label><input name="confirm" type="checkbox" value="yes" required>
-            Delete the saved challenge link and rankings for this date</label></p>
+          <p><label class="check"><input name="confirm" type="checkbox" value="yes" required>
+            Delete the challenge link and rankings for this date</label></p>
           <button type="submit">Reset day</button>
         </form>
       </details>
     </section>
 
+    <section id="settings">
+      <div class="section-head">
+        <h2>Settings</h2>
+      </div>
+      <p class="note">Admins can manage the board and grant admin to other connected accounts.</p>
+      <ul class="requests">
+        {% for user, nick, team in users if user.is_admin or user.geoguessr_user_id == organizer_id %}
+          <li>
+            <div>{{ nick }}{% if user.geoguessr_user_id == organizer_id %} <span class="note">Configured organizer</span>{% endif %}</div>
+            {% if user.geoguessr_user_id != organizer_id %}
+              <form method="post" action="{{ url_for('set_admin_access') }}">
+                {{ form_token() }}
+                <input type="hidden" name="user_id" value="{{ user.id }}">
+                <input type="hidden" name="action" value="remove">
+                <button type="submit">Remove admin</button>
+              </form>
+            {% endif %}
+          </li>
+        {% else %}
+          <li class="empty">No admins yet. The configured organizer becomes an admin when they connect.</li>
+        {% endfor %}
+      </ul>
+      {% set ns = namespace(candidates=false) %}
+      {% for user, nick, team in users if not user.is_admin and user.geoguessr_user_id != organizer_id %}
+        {% set ns.candidates = true %}
+      {% endfor %}
+      {% if ns.candidates %}
+        <form method="post" action="{{ url_for('set_admin_access') }}">
+          {{ form_token() }}
+          <input type="hidden" name="action" value="grant">
+          <div class="row">
+            <label for="admin-user">Grant admin</label>
+            <div class="assignment">
+              <select id="admin-user" name="user_id" required>
+                {% for user, nick, team in users if not user.is_admin and user.geoguessr_user_id != organizer_id %}
+                  <option value="{{ user.id }}">{{ nick }}</option>
+                {% endfor %}
+              </select>
+              <button class="primary" type="submit">Grant admin</button>
+            </div>
+          </div>
+        </form>
+      {% elif users %}
+        <p class="note">Every connected account already has admin access.</p>
+      {% endif %}
+    </section>
+
     <section>
-      <h2>Pending access requests</h2>
+      <div class="section-head"><h2>Pending access requests</h2></div>
       <ul class="requests">
         {% for user, nick, team in users if user.status == "pending" %}
           <li>
@@ -90,7 +136,7 @@
           {% for user, nick, team in users %}
             <tr>
               <td>{{ nick }}<br><span class="note">{{ user.geoguessr_user_id }}</span></td>
-              <td>{{ user.status | capitalize }}</td>
+              <td><span class="status status-{{ user.status }}">{{ user.status | capitalize }}</span></td>
               <td>{{ team or 'Unassigned' }}</td>
               <td>
                 {% if user.status == "denied" or (user.status == "approved" and not team) %}
@@ -118,7 +164,7 @@
           <label for="url">GeoGuessr challenge URL</label>
           <input id="url" name="url" type="url" value="{{ entry.challenge_url if entry and entry.challenge_url else '' }}" required>
         </div>
-        <button type="submit">Save and refresh rankings</button>
+        <button class="primary" type="submit">Save and refresh rankings</button>
       </form>
     </section>
 
@@ -128,7 +174,7 @@
         {{ form_token() }}
         <label for="team">New team</label>
         <input id="team" name="name" type="text" maxlength="100" required>
-        <p class="actions"><button type="submit">Add team</button></p>
+        <p class="actions"><button class="primary" type="submit">Add team</button></p>
       </form>
       {% if teams %}<p class="note">{{ teams | map(attribute='name') | join(' · ') }}</p>{% endif %}
     </section>
@@ -167,6 +213,7 @@
 {% endblock %}
 {% block footer %}
   <a href="{{ url_for('public') }}">Today</a>
+  {% if organizer %}<a href="{{ url_for('admin') }}#settings">Settings</a>{% endif %}
   {% if organizer %}
     <form class="inline" method="post" action="{{ url_for('logout') }}">
       {{ form_token() }}

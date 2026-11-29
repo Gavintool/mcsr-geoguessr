@@ -1,7 +1,7 @@
 from contextlib import contextmanager
 from datetime import date
 
-from sqlalchemy import CheckConstraint, Date, ForeignKey, String, Text, inspect, text
+from sqlalchemy import Boolean, CheckConstraint, Date, ForeignKey, String, Text, false, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 
@@ -44,6 +44,7 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     geoguessr_user_id: Mapped[str] = mapped_column(ForeignKey("players.user_id"), unique=True)
     status: Mapped[str] = mapped_column(String(8), default="pending")
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
 class ConnectVerification(Base):
@@ -59,9 +60,7 @@ class ConnectVerification(Base):
 def migrate_users(connection):
     columns = {column["name"] for column in inspect(connection).get_columns("users")}
     legacy = columns & {"email", "password_hash"}
-    if not legacy:
-        return
-    if connection.dialect.name == "sqlite":
+    if legacy and connection.dialect.name == "sqlite":
         # SQLite cannot directly drop a column covered by a UNIQUE constraint.
         # No tables reference users, so rebuild it inside the startup transaction.
         connection.exec_driver_sql("ALTER TABLE users RENAME TO users_legacy")
@@ -71,10 +70,15 @@ def migrate_users(connection):
             "SELECT id, geoguessr_user_id, status FROM users_legacy"
         )
         connection.exec_driver_sql("DROP TABLE users_legacy")
-    else:
+        return
+    if legacy:
         # PostgreSQL drops constraints on the removed columns automatically.
         for column in sorted(legacy):
             connection.exec_driver_sql(f"ALTER TABLE users DROP COLUMN {column}")
+    if "is_admin" not in columns:
+        connection.exec_driver_sql(
+            "ALTER TABLE users ADD COLUMN is_admin BOOLEAN NOT NULL DEFAULT FALSE"
+        )
 
 
 class Membership(Base):

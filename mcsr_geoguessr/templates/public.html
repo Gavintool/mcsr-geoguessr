@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% set label = day.day ~ ' ' ~ day.strftime('%B %Y') %}
 {% block title %}{{ label }}{% endblock %}
+{% block page_class %}board{% endblock %}
 {% block heading %}
   <h1><time datetime="{{ day.isoformat() }}">{{ label }}</time></h1>
   {% if entry and (entry.title or entry.number is not none) %}
@@ -16,7 +17,7 @@
     <div class="slot">
       <dt>GeoGuessr</dt>
       {% if entry and entry.challenge_url and (organizer or (viewer and viewer.status == "approved")) %}
-        <dd><a href="{{ entry.challenge_url }}">Play the challenge</a></dd>
+        <dd><a href="{{ entry.challenge_url }}" target="_blank" rel="noopener">Play the challenge<span class="offscreen"> (opens in a new tab)</span></a></dd>
       {% elif viewer and viewer.status in ("pending", "denied") %}
         <dd><a href="{{ url_for('request_access') }}">{{ "Access requested" if viewer.status == "pending" else "Access denied" }}</a></dd>
       {% else %}
@@ -26,12 +27,27 @@
   </dl>
 
   <section aria-labelledby="teams-heading">
-    <h2 id="teams-heading">Teams</h2>
+    <div class="section-head">
+      <h2 id="teams-heading">Teams</h2>
+      {% if teams %}<p class="section-count">{{ teams|length }} {{ 'team' if teams|length == 1 else 'teams' }}</p>{% endif %}
+    </div>
+    {% if teams %}
+      <p class="standings-lead">
+        <span class="standings-score">{{ "{:,}".format(teams[0][1]) }}</span>
+        <span class="standings-who">{{ teams[0][0] }}
+          {% if teams|length > 1 and teams[0][1] == teams[1][1] %}
+            <span>tied with {{ teams[1][0] }}</span>
+          {% elif teams|length > 1 %}
+            <span>ahead of {{ teams[1][0] }} by {{ "{:,}".format(teams[0][1] - teams[1][1]) }}</span>
+          {% endif %}
+        </span>
+      </p>
+    {% endif %}
     <table aria-labelledby="teams-heading">
       <thead><tr><th scope="col">#</th><th scope="col">Team</th><th scope="col" class="num">Score</th></tr></thead>
       <tbody>
         {% for name, total in teams %}
-          <tr><td class="place">{{ loop.index }}</td><td>{{ name }}</td><td class="num">{{ "{:,}".format(total) }}</td></tr>
+          <tr><td class="place">{{ loop.index }}</td><td>{{ name }}</td><td class="num">{{ "{:,}".format(total) }}<span class="meter" style="--share: {{ ((total * 100 / teams[0][1])|round(1)) if teams[0][1] else 0 }}%"></span></td></tr>
         {% else %}
           <tr><td colspan="3" class="empty">No teams yet.</td></tr>
         {% endfor %}
@@ -40,7 +56,11 @@
   </section>
 
   <section aria-labelledby="rankings-heading">
-    <h2 id="rankings-heading">Rankings</h2>
+    {% set peak = rankings|map(attribute='total_score')|max if rankings else 0 %}
+    <div class="section-head">
+      <h2 id="rankings-heading">Rankings</h2>
+      {% if rankings %}<p class="section-count">{{ rankings|length }} {{ 'player' if rankings|length == 1 else 'players' }}</p>{% endif %}
+    </div>
     <table aria-labelledby="rankings-heading">
       <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col">Team</th><th scope="col" class="num">Score</th></tr></thead>
       <tbody>
@@ -49,7 +69,7 @@
             <td class="place">{{ row.placement }}</td>
             <td>{{ row.display_name }}</td>
             <td{% if not row.team_name %} class="unmapped"{% endif %}>{{ row.team_name or '—' }}</td>
-            <td class="num">{{ "{:,}".format(row.total_score) }}</td>
+            <td class="num">{{ "{:,}".format(row.total_score) }}<span class="meter" style="--share: {{ ((row.total_score * 100 / peak)|round(1)) if peak else 0 }}%"></span></td>
           </tr>
         {% else %}
           <tr><td colspan="4" class="empty">No rankings yet.</td></tr>
@@ -72,5 +92,6 @@
   {% else %}
     <a href="{{ url_for('connect') }}">Connect GeoGuessr</a>
   {% endif %}
+  {% if organizer %}<a href="{{ url_for('admin') }}#settings">Settings</a>{% endif %}
   <a href="{{ url_for('admin') }}">Organizer</a>
 {% endblock %}

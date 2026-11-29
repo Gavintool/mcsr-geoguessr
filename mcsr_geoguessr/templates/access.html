@@ -2,14 +2,17 @@
 {% set heading = {"pending": "Access requested", "denied": "Access denied", "approved": "Access granted"}[viewer.status] %}
 {% block title %}{{ heading }}{% endblock %}
 {% block heading %}<h1>{{ heading }}</h1>{% endblock %}
+{% block page_class %}narrow{% endblock %}
 {% block content %}
-  {% if viewer.status == "pending" %}
-    <p>The organizer is reviewing your request. The challenge link will appear on the board once you’re approved.</p>
-  {% elif viewer.status == "denied" %}
-    <p>The organizer declined your request. You can still view the scores on the public board.</p>
-  {% else %}
-    <p><a href="{{ url_for('public') }}">Go to today’s board</a> to play the challenge when it’s available.</p>
-  {% endif %}
+  <div class="prose">
+    {% if viewer.status == "pending" %}
+      <p>The organizer is reviewing your request. The challenge link shows on the board after approval.</p>
+    {% elif viewer.status == "denied" %}
+      <p>The organizer declined this request. Scores stay visible on the public board.</p>
+    {% else %}
+      <p><a href="{{ url_for('public') }}">Go to today’s board</a> to play when the challenge is up.</p>
+    {% endif %}
+  </div>
 {% endblock %}
 {% block footer %}
   <a href="{{ url_for('public') }}">Today</a>
