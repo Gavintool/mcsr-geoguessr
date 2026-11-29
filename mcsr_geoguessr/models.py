@@ -1,7 +1,9 @@
 from contextlib import contextmanager
 from datetime import date
 
-from sqlalchemy import Boolean, CheckConstraint, Date, ForeignKey, String, Text, false, inspect, text
+from sqlalchemy import (
+    Boolean, CheckConstraint, Date, ForeignKey, ForeignKeyConstraint, String, Text, false, inspect, text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 
@@ -33,6 +35,20 @@ class Player(Base):
 
     user_id: Mapped[str] = mapped_column(String(255), primary_key=True)
     display_name: Mapped[str] = mapped_column(String(255))
+    pronouns: Mapped[str | None] = mapped_column(String(32))
+
+
+class PlayerFlag(Base):
+    __tablename__ = "player_flags"
+
+    player_id: Mapped[str] = mapped_column(ForeignKey("players.user_id"), primary_key=True)
+    flag_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+
+
+def migrate_players(connection):
+    columns = {column["name"] for column in inspect(connection).get_columns("players")}
+    if "pronouns" not in columns:
+        connection.exec_driver_sql("ALTER TABLE players ADD COLUMN pronouns VARCHAR(32)")
 
 
 class User(Base):
@@ -95,6 +111,27 @@ class Result(Base):
     player_id: Mapped[str] = mapped_column(ForeignKey("players.user_id"), primary_key=True)
     total_score: Mapped[int]
     placement: Mapped[int]
+
+
+class DayLocation(Base):
+    __tablename__ = "day_locations"
+
+    day: Mapped[date] = mapped_column(ForeignKey("days.date"), primary_key=True)
+    round_index: Mapped[int] = mapped_column(primary_key=True)
+    lat: Mapped[float]
+    lng: Mapped[float]
+
+
+class ResultRound(Base):
+    __tablename__ = "result_rounds"
+    __table_args__ = (ForeignKeyConstraint(("day", "player_id"), ("results.day", "results.player_id")),)
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    player_id: Mapped[str] = mapped_column(primary_key=True)
+    round_index: Mapped[int] = mapped_column(primary_key=True)
+    score: Mapped[int | None]
+    guess_lat: Mapped[float | None]
+    guess_lng: Mapped[float | None]
 
 
 @contextmanager

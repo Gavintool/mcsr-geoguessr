@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "standings.html" import flag_icon with context %}
+{% block title %}Profile{% endblock %}
+{% block heading %}<h1>Profile</h1><p class="subhead">{{ player.display_name }}</p>{% endblock %}
+{% block content %}
+  <p class="note">Pronouns and flags are optional. Saved choices appear beside your name on the scoreboard.</p>
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label for="pronouns">Pronouns</label>
+    <select name="pronouns" id="pronouns">
+      <option value="">None</option>
+      {% for preset in presets %}
+        <option value="{{ preset }}"{% if player.pronouns == preset %} selected{% endif %}>{{ preset }}</option>
+      {% endfor %}
+    </select>
+    <label class="profile-row" for="custom-pronouns">Custom pronouns</label>
+    <input id="custom-pronouns" type="text" name="custom_pronouns" maxlength="{{ pronoun_limit }}"
+      value="{{ player.pronouns if player.pronouns and player.pronouns not in presets else '' }}">
+    <p class="note">A custom entry takes precedence. Clear the field to use a preset.</p>
+    <fieldset class="flag-picker">
+      <legend>Pride flags</legend>
+      <div class="flag-options">
+        {% for flag_id, flag in flag_registry.items() %}
+          <div class="flag-option">
+            <label><input type="checkbox" name="flags" value="{{ flag_id }}"{% if flag_id in chosen %} checked{% endif %}>
+              {{ flag_icon(flag_id, false) }} {{ flag.label }}</label>
+            <a class="note" href="{{ flag.source }}" aria-label="Source for {{ flag.label }}">Source</a>
+          </div>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <button type="submit">Save profile</button>
+  </form>
+{% endblock %}
+{% block footer %}
+  <a href="{{ url_for('public') }}">Today</a>
+  <form class="inline" method="post" action="{{ url_for('logout') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <button class="text-button" type="submit">Log out</button>
+  </form>
+{% endblock %}

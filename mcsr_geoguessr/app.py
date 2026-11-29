@@ -18,13 +18,16 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from .daily_service import update_daily
+from .flags import FLAGS, PRONOUN_LIMIT, PRONOUN_PRESETS, parse_preferences
 from .geoguessr import BASE, DEFAULT_MAP_ID, GeoGuessr, ImportError as RankingsError
 from .geoguessr import fetch_profile, parse_challenge, parse_map_id, parse_profile
 from .models import (
-    Base, ConnectVerification, Day, Membership, Player, Result, Team, User, migrate_users, write_session,
+    Base, ConnectVerification, Day, Membership, Player, PlayerFlag, Team, User,
+    migrate_players, migrate_users, write_session,
 )
+from .scoring import dilute
 from .seed import seed_demo
-from .store import board, import_day
+from .store import board, import_day, player_flags, reset_challenge, reveal_board, total_standings
 
 
 DEFAULT_ORGANIZER_ID = "64804d254d58427977b51bf1"
@@ -170,6 +173,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
         with write_session(engine) as db:
             Base.metadata.create_all(db.connection())
             migrate_users(db.connection())
+            migrate_players(db.connection())
             if seed_enabled:
                 seed_demo(db, today())
     except Exception:
@@ -220,15 +224,83 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             entry = db.get(Day, current_day)
             teams, rankings = board(db, current_day)
             viewer = connected_user(db)
+            organizer = session_is_admin(db)
+            requested_player = request.args.get("player")
+            selected = next((row for row in rankings if row.Player.user_id == requested_player), None)
+            round_index = request.args.get("round", type=int)
+            if round_index is not None and not 1 <= round_index < 2**31:
+                abort(404)
+            locations, details = reveal_board(
+                db, current_day, viewer, organizer,
+                player_id=selected.Player.user_id if selected else None, round_index=round_index,
+            )
+            official = [point for point in locations or ()
+                        if round_index is None or point.round_index == round_index]
+            pins = [
+                dict(round=point.round_index, lat=point.lat, lng=point.lng, label="Official location")
+                for point in official
+            ]
+            pins.extend(
+                dict(round=detail.round_index, lat=detail.guess_lat, lng=detail.guess_lng,
+                     label=player.display_name, guess=True)
+                for detail, player in details if detail.guess_lat is not None and detail.guess_lng is not None
+            )
             return render_template(
                 "public.html", day=current_day, entry=entry, teams=teams, rankings=rankings,
-                viewer=viewer, organizer=session_is_admin(db),
+                viewer=viewer, organizer=organizer, flags_by_player=player_flags(db),
+                locations=locations, pins=pins, details=details, selected=selected,
+                round_index=round_index,
             )
+
+    @app.get("/leaderboards")
+    @app.get("/days/<day>/leaderboards")
+    def leaderboards(day=None):
+        try:
+            current_day = today() if day is None else iso_day(day)
+        except ValueError:
+            abort(404)
+        with Session(engine) as db:
+            teams, rankings = board(db, current_day)
+            return render_template(
+                "leaderboards.html", day=current_day, teams=teams, rankings=rankings,
+                totals=total_standings(db), flags_by_player=player_flags(db),
+                viewer=connected_user(db), organizer=session_is_admin(db),
+            )
+
+    @app.route("/profile", methods=["GET", "POST"])
+    def profile():
+        if request.method == "POST":
+            require_csrf()
+            with write_session(engine) as db:
+                viewer = connected_user(db)
+                if viewer is None:
+                    abort(403)
+                try:
+                    pronouns, flags = parse_preferences(
+                        request.form.get("pronouns", ""), request.form.get("custom_pronouns", ""),
+                        request.form.getlist("flags"),
+                    )
+                except ValueError as error:
+                    abort(400, str(error))
+                player = db.get(Player, viewer.geoguessr_user_id)
+                player.pronouns = pronouns
+                db.execute(delete(PlayerFlag).where(PlayerFlag.player_id == player.user_id))
+                db.add_all(PlayerFlag(player_id=player.user_id, flag_id=flag_id) for flag_id in flags)
+            flash("Profile saved.")
+            return redirect(url_for("profile"), code=303)
+        with Session(engine) as db:
+            viewer = connected_user(db)
+            if viewer is None:
+                return redirect(url_for("connect"))
+            player = db.get(Player, viewer.geoguessr_user_id)
+            chosen = db.scalars(select(PlayerFlag.flag_id).where(PlayerFlag.player_id == player.user_id)).all()
+            return render_template("profile.html", player=player, presets=PRONOUN_PRESETS, chosen=chosen)
 
     @app.after_request
     def protect_private_cache(response):
-        if request.endpoint == "public" or request.path.startswith("/admin") or (
-            request.endpoint in {"connect", "verify_connect", "request_access", "logout"}
+        if request.path.startswith("/admin") or (
+            request.endpoint in {"public", "leaderboards", "profile", "connect", "verify_connect",
+                                 "request_access", "logout"}
         ):
             response.headers["Cache-Control"] = "no-store"
         return response
@@ -259,7 +331,8 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
 
     @app.context_processor
     def form_helpers():
-        return {"csrf_token": csrf_token}
+        return {"csrf_token": csrf_token, "dilute": dilute, "flag_registry": FLAGS,
+                "pronoun_limit": PRONOUN_LIMIT}
 
     @app.route("/signup", methods=["GET", "POST"])
     @app.route("/login", methods=["GET", "POST"])
@@ -452,16 +525,11 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
 
         with rankings_lock:
             with write_session(engine) as db:
-                entry = db.get(Day, day)
-                had_challenge = entry is not None and bool(entry.challenge_url or entry.challenge_token)
-                deleted = db.execute(delete(Result).where(Result.day == day)).rowcount
-                if entry is not None:
-                    entry.challenge_url = None
-                    entry.challenge_token = None
+                reset = reset_challenge(db, day)
             refreshed.pop(day, None)
             daily_error.pop(day, None)
 
-        if had_challenge or deleted:
+        if reset:
             flash(f"Reset {day.isoformat()}. The saved challenge link and rankings have been cleared.")
         else:
             flash(f"There was nothing to reset for {day.isoformat()}.")

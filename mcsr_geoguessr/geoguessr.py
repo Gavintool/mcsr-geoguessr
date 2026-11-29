@@ -1,5 +1,6 @@
 import re
 from dataclasses import dataclass
+from math import isfinite
 from time import monotonic
 from urllib.parse import urlsplit
 
@@ -25,11 +26,32 @@ class Challenge:
 
 
 @dataclass(frozen=True)
+class Coordinates:
+    round_index: int
+    lat: float
+    lng: float
+
+
+@dataclass(frozen=True)
+class Round:
+    round_index: int
+    score: int | None
+    guess: Coordinates | None
+
+
+@dataclass(frozen=True)
 class Ranking:
     user_id: str
     name: str
     score: int
     placement: int
+    rounds: tuple[Round, ...] = ()
+
+
+class Rankings(list[Ranking]):
+    def __init__(self, rows, locations: tuple[Coordinates, ...]):
+        super().__init__(rows)
+        self.locations = locations
 
 
 def geoguessr_path(value, error):
@@ -113,7 +135,49 @@ def fields(item):
     return item, game, player
 
 
-def parse_rankings(items: list, *, api_order: bool = False) -> list[Ranking]:
+def coordinates(item, index):
+    if not isinstance(item, dict):
+        return None
+    lat, lng = item.get("lat"), item.get("lng")
+    if (type(lat) in (float, int) and type(lng) in (float, int)
+            and -90 <= lat <= 90 and -180 <= lng <= 180
+            and isfinite(lat) and isfinite(lng)):
+        return Coordinates(index, float(lat), float(lng))
+    return None
+
+
+def parse_locations(items) -> tuple[Coordinates, ...]:
+    found = {}
+    for item in items:
+        _, game, _ = fields(item)
+        rounds = game.get("rounds")
+        if isinstance(rounds, list):
+            for index, location in enumerate(rounds, 1):
+                point = coordinates(location, index)
+                if point is not None:
+                    found.setdefault(index, point)
+    return tuple(found[index] for index in sorted(found))
+
+
+def parse_rounds(guesses):
+    rounds = []
+    for index, guess in enumerate(guesses if isinstance(guesses, list) else (), 1):
+        if not isinstance(guess, dict):
+            continue
+        score = guess.get("roundScore")
+        if isinstance(score, dict):
+            score = score.get("amount")
+        if type(score) is not int or not 0 <= score <= 2**31 - 1:
+            score = guess.get("roundScoreInPoints")
+        if type(score) is not int or not 0 <= score <= 2**31 - 1:
+            score = None
+        point = None if guess.get("timedOut") is True else coordinates(guess, index)
+        if score is not None or point is not None:
+            rounds.append(Round(index, score, point))
+    return tuple(rounds)
+
+
+def parse_rankings(items: list, *, api_order: bool = False) -> Rankings:
     rows = []
     for index, item in enumerate(items, 1):
         levels = fields(item)
@@ -145,17 +209,20 @@ def parse_rankings(items: list, *, api_order: bool = False) -> list[Ranking]:
             place is not None and (type(place) is not int or not 0 <= place <= 2**31 - 2)
         ) or "\x00" in user_id or "\x00" in name:
             raise ImportError("GeoGuessr returned an invalid player, score, or placement.")
-        rows.append((user_id, name, score, place, index))
+        rows.append((user_id, name, score, place, index, parse_rounds(guesses)))
 
     if any(row[3] == 0 for row in rows):
-        rows = [(uid, name, score, place + 1 if place is not None else None, index)
-                for uid, name, score, place, index in rows]
+        rows = [(uid, name, score, place + 1 if place is not None else None, index, rounds)
+                for uid, name, score, place, index, rounds in rows]
     if not api_order and all(row[3] is None for row in rows):
         rows.sort(key=lambda row: (-row[2], row[1].casefold(), row[0]))
-        return [Ranking(uid, name, score, index)
-                for index, (uid, name, score, _, _) in enumerate(rows, 1)]
-    return [Ranking(uid, name, score, place if place is not None else index)
-            for uid, name, score, place, index in rows]
+        rows = [(uid, name, score, index, index, rounds)
+                for index, (uid, name, score, _, _, rounds) in enumerate(rows, 1)]
+    return Rankings(
+        (Ranking(uid, name, score, place if place is not None else index, rounds)
+         for uid, name, score, place, index, rounds in rows),
+        parse_locations(items),
+    )
 
 
 def page_items(payload):
@@ -209,7 +276,7 @@ class GeoGuessr:
             raise ImportError("GeoGuessr returned an invalid challenge token.")
         return Challenge(f"{BASE}/challenge/{token}", token)
 
-    def fetch(self, challenge: Challenge) -> list[Ranking]:
+    def fetch(self, challenge: Challenge) -> Rankings:
         call = self._client()
         items = self._highscores(call, challenge.token)
         if not items and self.timeout_play:
