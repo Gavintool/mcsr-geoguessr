@@ -91,6 +91,37 @@ def test_unordered_fixture_ties_and_explicit_placements():
     assert parse_rankings([item("a", 3, placement=5)])[0].placement == 5
 
 
+def test_current_highscores_shape_and_nested_timeout_filtering():
+    rows = parse_rankings([
+        {"isIncognito": False, "game": {"player": {
+            "id": "synthetic-timeout", "nick": "Timed Out", "totalScoreInPoints": 0,
+            "guesses": [{"timedOut": True}, {"timedOut": True}],
+        }}},
+        {"isIncognito": False, "game": {"player": {
+            "id": "synthetic-player", "nick": "Example Player", "totalScoreInPoints": 4200,
+            "guesses": [{"timedOut": True}, {"timedOut": False}],
+        }}},
+    ], api_order=True)
+    assert [(row.user_id, row.name, row.score, row.placement) for row in rows] == [
+        ("synthetic-player", "Example Player", 4200, 2),
+    ]
+
+
+def test_legacy_fields_take_precedence_over_current_fields():
+    rows = parse_rankings([item("legacy-player", {"amount": 100}, game={"player": {
+        "id": "synthetic-player", "nick": "Example Player", "totalScoreInPoints": 4200,
+    }})])
+    assert (rows[0].user_id, rows[0].score) == ("legacy-player", 100)
+
+
+@pytest.mark.parametrize("missing_field", ["id", "totalScoreInPoints"])
+def test_current_highscores_shape_requires_player_id_and_score(missing_field):
+    player = {"id": "synthetic-player", "nick": "Example Player", "totalScoreInPoints": 4200}
+    del player[missing_field]
+    with pytest.raises(ImportError, match="invalid player, score, or placement"):
+        parse_rankings([{"id": "item-id", "game": {"id": "game-id", "player": player}}])
+
+
 def test_timeout_play_is_opt_in_and_filters_all_timeout_runs():
     http = FakeHTTP({"items": []})
     assert GeoGuessr("fixture-cookie", http=http).fetch(CHALLENGE) == []

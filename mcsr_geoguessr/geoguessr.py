@@ -130,10 +130,14 @@ def parse_rankings(items: list, *, api_order: bool = False) -> list[Ranking]:
         ):
             continue
         user_id = field("userId")
+        if user_id is None:
+            user_id = levels[-1].get("id")
         name = field("playerName", "nick", "displayName")
         score = field("totalScore")
         if isinstance(score, dict):
             score = score.get("amount")
+        elif score is None:
+            score = field("totalScoreInPoints")
         place = field("placement", "rank", "position")
         if not isinstance(user_id, str) or not user_id.strip() or len(user_id) > 255 or not (
             isinstance(name, str) and name.strip() and len(name) <= 255
