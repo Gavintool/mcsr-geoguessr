@@ -48,6 +48,21 @@
           </form>
         {% endif %}
       </div>
+      <details>
+        <summary>Reset day</summary>
+        <p class="note">Resetting a day deletes its saved challenge link and rankings and keeps players and teams.
+          After resetting today, you can create a new 10-round NMPZ 30s challenge on A Rainbolt World.</p>
+        <form method="post" action="{{ url_for('reset_day') }}">
+          {{ form_token() }}
+          <div class="row">
+            <label for="reset-day">Date</label>
+            <input id="reset-day" name="day" type="date" value="{{ day.isoformat() }}" required>
+          </div>
+          <p><label><input name="confirm" type="checkbox" value="yes" required>
+            Delete the saved challenge link and rankings for this date</label></p>
+          <button type="submit">Reset day</button>
+        </form>
+      </details>
     </section>
 
     <section>

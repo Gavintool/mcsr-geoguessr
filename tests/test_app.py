@@ -1,6 +1,7 @@
 import re
 import secrets
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 from threading import Barrier
 from unittest.mock import Mock
 
@@ -416,7 +417,7 @@ def test_daily_creates_once_even_after_failed_refresh(setup_app, monkeypatch):
     assert "returned no rankings" in app.extensions["update_daily"]()
     assert requests == [
         ("POST", "https://www.geoguessr.com/api/v3/challenges", {
-            "map": "65c86935d327035509fd616f", "rounds": 10, "timeLimit": 30,
+            "map": "65c86935d327035509fd616f", "rounds": 10, "roundCount": 10, "timeLimit": 30,
             "forbidMoving": True, "forbidRotating": True, "forbidZooming": True,
         }),
         ("GET", "https://www.geoguessr.com/api/v3/results/highscores/daily-example", None),
@@ -424,6 +425,112 @@ def test_daily_creates_once_even_after_failed_refresh(setup_app, monkeypatch):
     ]
     with Session(app.extensions["scoreboard_db"]) as db:
         assert db.scalar(select(Day.challenge_token)) == "daily-example"
+
+
+@pytest.fixture
+def reset_day_app(setup_app, monkeypatch):
+    monkeypatch.setenv("GEOGUESSR_NCFA", "fixture-cookie")
+    replacement = Mock(return_value=parse_challenge("https://www.geoguessr.com/challenge/replacement"))
+    fetch = Mock(side_effect=RankingsError("GeoGuessr returned HTTP 503."))
+    app = create_app(create_challenge=replacement, fetch_rankings=fetch)
+    client = app.test_client()
+    client.post("/admin/login", data={"key": setup_app, "csrf": csrf(client)})
+    page = client.get("/admin").data
+    today = date.fromisoformat(re.search(rb'id="reset-day"[^>]+value="([^"]+)"', page)[1].decode())
+    yesterday = today - timedelta(days=1)
+    engine = app.extensions["scoreboard_db"]
+    with Session(engine) as db, db.begin():
+        db.add_all([Player(user_id="runner", display_name="Runner"), Team(id=1, name="Red", name_key="red")])
+        for day in (today, yesterday):
+            db.add(Day(date=day, title="Race", number=12, mcsr_seed="123", challenge_url=LINK,
+                       challenge_token="sample"))
+        db.flush()
+        db.add_all([Membership(player_id="runner", team_id=1),
+                    User(id=1, geoguessr_user_id="runner", status="approved")])
+        for day in (today, yesterday):
+            db.add(Result(day=day, player_id="runner", placement=1, total_score=12345))
+    return app, client, today, replacement
+
+
+def test_reset_today_clears_challenge_and_rankings_and_allows_recreate(reset_day_app):
+    app, client, today, replacement = reset_day_app
+    token = csrf(client)
+    refresh = client.post("/admin/daily/refresh", data={"csrf": token}, follow_redirects=True)
+    assert b"HTTP 503" in refresh.data
+    response = client.post("/admin/daily/reset", data={
+        "day": today.isoformat(), "confirm": "yes", "csrf": token,
+    }, follow_redirects=True)
+    assert f"Reset {today.isoformat()}.".encode() in response.data
+    assert "Create today’s challenge".encode() in response.data
+    assert b"HTTP 503" not in response.data
+    replacement.assert_not_called()
+    with Session(app.extensions["scoreboard_db"]) as db:
+        entry = db.get(Day, today)
+        assert (entry.challenge_url, entry.challenge_token) == (None, None)
+        assert (entry.title, entry.number, entry.mcsr_seed) == ("Race", 12, "123")
+        assert db.scalars(select(Result.day)).all() == [today - timedelta(days=1)]
+        assert db.get(Day, today - timedelta(days=1)).challenge_token == "sample"
+        assert db.get(Team, 1).name == "Red"
+        assert db.get(Player, "runner").display_name == "Runner"
+        assert db.get(Membership, "runner").team_id == 1
+        assert db.get(User, 1).status == "approved"
+    client.post("/admin/daily/create", data={"csrf": token})
+    replacement.assert_called_once_with()
+    with Session(app.extensions["scoreboard_db"]) as db:
+        assert db.get(Day, today).challenge_token == "replacement"
+
+
+def test_reset_requires_confirmation(reset_day_app):
+    app, client, today, _ = reset_day_app
+    response = client.post("/admin/daily/reset", data={
+        "day": today.isoformat(), "csrf": csrf(client),
+    }, follow_redirects=True)
+    assert b"Confirm that you want to delete" in response.data
+    with Session(app.extensions["scoreboard_db"]) as db:
+        assert db.get(Day, today).challenge_url == LINK
+        assert db.get(Day, today).challenge_token == "sample"
+        assert db.get(Result, (today, "runner")).total_score == 12345
+
+
+def test_reset_requires_organizer_and_csrf(reset_day_app, setup_app):
+    app, client, today, _ = reset_day_app
+    form = {"day": today.isoformat(), "confirm": "yes"}
+    guest = app.test_client()
+    assert guest.post("/admin/daily/reset", data={**form, "csrf": csrf(guest)}).status_code == 403
+    assert client.post("/admin/daily/reset", data=form).status_code == 403
+    assert guest.post("/admin/daily/reset", data=form, headers={"X-Admin-Key": setup_app}).status_code == 403
+
+
+@pytest.mark.parametrize(("day", "message"), [
+    ("2000-01-01", b"There was nothing to reset for 2000-01-01."),
+    ("20000101", b"Enter a date in YYYY-MM-DD format."),
+])
+def test_reset_handles_missing_day_and_invalid_date(reset_day_app, day, message):
+    _, client, _, _ = reset_day_app
+    response = client.post("/admin/daily/reset", data={
+        "day": day, "confirm": "yes", "csrf": csrf(client),
+    }, follow_redirects=True)
+    assert response.status_code == 200
+    assert message in response.data
+
+
+def test_reset_rolls_back_rankings_deletion_if_challenge_update_fails(reset_day_app):
+    app, client, today, _ = reset_day_app
+    engine = app.extensions["scoreboard_db"]
+    with engine.begin() as db:
+        db.exec_driver_sql("""
+            CREATE TRIGGER fail_reset BEFORE UPDATE OF challenge_token ON days
+            WHEN NEW.challenge_token IS NULL
+            BEGIN SELECT RAISE(ABORT, 'reset failed'); END
+        """)
+    response = client.post("/admin/daily/reset", data={
+        "day": today.isoformat(), "confirm": "yes", "csrf": csrf(client),
+    })
+    assert response.status_code == 503
+    with Session(engine) as db:
+        entry = db.get(Day, today)
+        assert (entry.challenge_url, entry.challenge_token) == (LINK, "sample")
+        assert db.get(Result, (today, "runner")).total_score == 12345
 
 
 def test_daily_missing_cookie_and_cli_exit_status(setup_app, monkeypatch, capsys):

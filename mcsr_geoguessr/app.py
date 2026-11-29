@@ -21,7 +21,7 @@ from .daily_service import update_daily
 from .geoguessr import BASE, DEFAULT_MAP_ID, GeoGuessr, ImportError as RankingsError
 from .geoguessr import fetch_profile, parse_challenge, parse_map_id, parse_profile
 from .models import (
-    Base, ConnectVerification, Day, Membership, Player, Team, User, migrate_users, write_session,
+    Base, ConnectVerification, Day, Membership, Player, Result, Team, User, migrate_users, write_session,
 )
 from .seed import seed_demo
 from .store import board, import_day
@@ -118,6 +118,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
         settings = {
             "map": parse_map_id(os.getenv("GEOGUESSR_MAP_ID") or DEFAULT_MAP_ID),
             "rounds": rounds,
+            "roundCount": rounds,
             "timeLimit": time_limit,
             "forbidMoving": flag("GEOGUESSR_FORBID_MOVING", True),
             "forbidRotating": flag("GEOGUESSR_FORBID_ROTATING", True),
@@ -419,6 +420,36 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             flash(daily(create=action == "create"))
         except (ValueError, RankingsError) as error:
             flash(str(error))
+        return redirect(url_for("admin"), code=303)
+
+    @app.post("/admin/daily/reset")
+    def reset_day():
+        require_admin()
+        require_csrf()
+        try:
+            day = iso_day(request.form.get("day", ""))
+        except ValueError:
+            flash("Enter a date in YYYY-MM-DD format.")
+            return redirect(url_for("admin"), code=303)
+        if request.form.get("confirm") != "yes":
+            flash("Confirm that you want to delete the saved challenge link and rankings.")
+            return redirect(url_for("admin"), code=303)
+
+        with rankings_lock:
+            with write_session(engine) as db:
+                entry = db.get(Day, day)
+                had_challenge = entry is not None and bool(entry.challenge_url or entry.challenge_token)
+                deleted = db.execute(delete(Result).where(Result.day == day)).rowcount
+                if entry is not None:
+                    entry.challenge_url = None
+                    entry.challenge_token = None
+            refreshed.pop(day, None)
+            daily_error.pop(day, None)
+
+        if had_challenge or deleted:
+            flash(f"Reset {day.isoformat()}. The saved challenge link and rankings have been cleared.")
+        else:
+            flash(f"There was nothing to reset for {day.isoformat()}.")
         return redirect(url_for("admin"), code=303)
 
     @app.post("/admin/users/<int:user_id>/<action>")
