@@ -436,6 +436,16 @@ summary { cursor: pointer; }
   overflow-wrap: anywhere;
   font: 600 1.15rem "Source Serif 4", serif;
 }
+.account-organizer { margin: 0 0 0.65rem; }
+.organizer-nav { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 0.65rem; }
+.reset-option {
+  border: 1px solid var(--rule);
+  background: var(--panel);
+  margin-top: 0.65rem;
+  padding: 0.75rem 1rem;
+}
+.reset-option summary { font-weight: 600; }
+.reset-option form { max-width: 24rem; }
 .account-panel-content > form, .account-panel-content > .form-actions {
   border-top: 1px solid var(--rule);
   padding-top: 0.8rem;

@@ -1,0 +1,40 @@
+{% extends "board_base.html" %}
+{% block title %}Challenge archive{% endblock %}
+{% block heading %}
+  <div class="day-heading"><h1>Challenge archive</h1></div>
+{% endblock %}
+{% block content %}
+  {% if challenges %}
+    <table aria-label="Past challenges">
+      <thead>
+        <tr>
+          <th scope="col">Date</th>
+          <th scope="col">Challenge</th>
+          <th scope="col" class="num">Results</th>
+          {% if organizer %}<th scope="col" class="num">Manage</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for challenge in challenges %}
+          <tr>
+            <td>
+              <a href="{{ url_for('public', day=challenge.date.isoformat()) }}">
+                <time datetime="{{ challenge.date.isoformat() }}">{{ challenge.date.day }} {{ challenge.date.strftime('%B %Y') }}</time>
+              </a>
+            </td>
+            <td>
+              {% if challenge.number is not none %}Day {{ challenge.number }}{% if challenge.title %} · {% endif %}{% endif %}
+              {{ challenge.title or ('Daily challenge' if challenge.number is none else '') }}
+            </td>
+            <td class="num">{{ "{:,}".format(challenge.result_count) }}</td>
+            {% if organizer %}
+              <td class="num"><a href="{{ url_for('admin', reset_day=challenge.date.isoformat(), _anchor='beta-resets') }}" aria-label="Reset {{ challenge.date.isoformat() }}">Reset day</a></td>
+            {% endif %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="note">No past challenges yet.</p>
+  {% endif %}
+{% endblock %}

@@ -1,25 +1,51 @@
 from dataclasses import dataclass, field
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select, update
 
 from .models import Day, DayLocation, Membership, Player, PlayerFlag, Result, ResultRound, Team
 from .scoring import dilute, team_day_score
 
 
-def clear_day_results(db, day):
-    db.execute(delete(ResultRound).where(ResultRound.day == day))
-    db.execute(delete(DayLocation).where(DayLocation.day == day))
-    return db.execute(delete(Result).where(Result.day == day)).rowcount
+def clear_results(db, day=None):
+    cleared = 0
+    for model in (ResultRound, DayLocation, Result):
+        statement = delete(model)
+        if day is not None:
+            statement = statement.where(model.day == day)
+        cleared += db.execute(statement).rowcount
+    return cleared
 
 
 def reset_challenge(db, day):
     entry = db.get(Day, day)
     had_challenge = entry is not None and bool(entry.challenge_url or entry.challenge_token)
-    deleted = clear_day_results(db, day)
+    deleted = clear_results(db, day)
     if entry is not None:
         entry.challenge_url = None
         entry.challenge_token = None
     return had_challenge or deleted
+
+
+def wipe_progress(db):
+    cleared = clear_results(db)
+    days = db.execute(
+        update(Day)
+        .where(Day.challenge_url.is_not(None) | Day.challenge_token.is_not(None))
+        .values(challenge_url=None, challenge_token=None)
+    ).rowcount
+    return bool(cleared or days)
+
+
+def past_challenges(db, today):
+    result_count = func.count(Result.player_id)
+    return db.execute(
+        select(Day.date, Day.title, Day.number, result_count.label("result_count"))
+        .outerjoin(Result, Result.day == Day.date)
+        .where(Day.date < today)
+        .group_by(Day.date, Day.title, Day.number, Day.challenge_url, Day.challenge_token)
+        .having(Day.challenge_url.is_not(None) | Day.challenge_token.is_not(None) | (result_count > 0))
+        .order_by(Day.date.desc())
+    ).all()
 
 
 def update_linked_identity(player, name, avatar_url):
@@ -36,7 +62,7 @@ def import_day(db, day, challenge, rankings):
         entry = Day(date=day)
         db.add(entry)
     elif entry.challenge_token != challenge.token:
-        clear_day_results(db, day)
+        clear_results(db, day)
     entry.challenge_url = challenge.url
     entry.challenge_token = challenge.token
     db.flush()

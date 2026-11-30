@@ -1,13 +1,15 @@
 {% extends "base.html" %}
-{% set label = day.day ~ ' ' ~ day.strftime('%B %Y') %}
+{% if day is defined %}{% set label = day.day ~ ' ' ~ day.strftime('%B %Y') %}{% endif %}
 {% set dated = request.view_args.get('day') %}
 {% set board_url = url_for('public', day=dated) %}
 {% block page_class %}board{% endblock %}
 {% block header %}
   <a class="site-brand" href="{{ url_for('public') }}"><span class="brand-mark" aria-hidden="true"></span>MCSR <span class="brand-cross">×</span> GeoGuessr</a>
   <nav class="tabs" aria-label="Scoreboard">
-    <a href="{{ board_url }}"{% if request.endpoint == 'public' %} aria-current="page"{% endif %}>Daily board</a>
+    <a href="{{ url_for('public') }}"{% if request.endpoint == 'public' and not dated %} aria-current="page"{% endif %}>Daily board</a>
+    <a href="{{ url_for('archive') }}"{% if request.endpoint == 'archive' %} aria-current="page"{% endif %}>Archive</a>
     <a href="{{ url_for('leaderboards', day=dated) }}"{% if request.endpoint == 'leaderboards' %} aria-current="page"{% endif %}>Leaderboards</a>
+    {% if account.organizer %}<a href="{{ url_for('admin') }}">Organizer</a>{% endif %}
   </nav>
   {% include "account_menu.html" %}
 {% endblock %}

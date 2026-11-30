@@ -1,6 +1,6 @@
 {% from "preferences.html" import avatar_content, preferences, profile_save with context %}
 <div class="account-control" data-account-state="{{ account.state }}">
-  {% set on_board = request.endpoint in ('public', 'leaderboards') %}
+  {% set on_board = request.endpoint in ('public', 'archive', 'leaderboards') %}
   {% if account.state == "guest" and not on_board %}
     <a href="{{ url_for('connect') }}">Connect GeoGuessr</a>
   {% endif %}
@@ -18,6 +18,9 @@
           <p class="account-name"><a href="{{ url_for('connect') }}">Connect GeoGuessr</a></p>
         {% endif %}
         {% if account.avatar %}<p class="account-name">{{ account.avatar.alt }}</p>{% endif %}
+        {% if on_board or account.organizer %}
+          <p class="account-organizer"><a href="{{ url_for('admin') }}">Organizer</a></p>
+        {% endif %}
         <div class="appearance" role="group" aria-label="Appearance" hidden>
           <span>Appearance</span>
           <button class="text-button" type="button" data-appearance="light" aria-pressed="true">Light</button>
@@ -29,12 +32,8 @@
           {% endif %}
           {{ preferences(account, 'account-', request.full_path if request.query_string else request.path, 'account-profile-form') }}
         {% endif %}
-        {% if on_board and not account.organizer %}
-          <p class="form-actions"><a href="{{ url_for('admin') }}">Organizer</a></p>
-        {% endif %}
         {% if account.avatar %}
           <div class="form-actions">
-            {% if account.organizer %}<a href="{{ url_for('admin') }}">Organizer</a>{% endif %}
             <form method="post" action="{{ url_for('logout') }}">
               <input type="hidden" name="csrf" value="{{ csrf_token() }}">
               <button class="text-button" type="submit">Log out</button>

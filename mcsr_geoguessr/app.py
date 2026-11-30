@@ -33,8 +33,8 @@ from .models import (
 from .scoring import dilute, format_distance, round_highlights
 from .seed import seed_demo
 from .store import (
-    board, import_day, player_flags, reset_challenge, reveal_board, total_standings,
-    update_linked_identity,
+    board, import_day, past_challenges, player_flags, reset_challenge, reveal_board, total_standings,
+    update_linked_identity, wipe_progress,
 )
 
 
@@ -303,6 +303,14 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                 viewer=connected_user(db), organizer=session_is_admin(db),
             )
 
+    @app.get("/archive")
+    def archive():
+        with Session(engine) as db:
+            return render_template(
+                "archive.html", challenges=past_challenges(db, today()),
+                viewer=connected_user(db), organizer=session_is_admin(db),
+            )
+
     @app.route("/profile", methods=["GET", "POST"])
     def profile():
         if request.method == "POST":
@@ -387,7 +395,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     @app.after_request
     def protect_private_cache(response):
         if request.path.startswith("/admin") or (
-            request.endpoint in {"public", "leaderboards", "profile", "connect", "verify_connect",
+            request.endpoint in {"public", "leaderboards", "archive", "profile", "connect", "verify_connect",
                                  "request_access", "logout"}
         ):
             response.headers["Cache-Control"] = "no-store"
@@ -578,8 +586,14 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             }
             if logged_in:
                 day = today()
+                reset_date = request.args.get("reset_day")
+                try:
+                    reset_target = iso_day(reset_date) if reset_date else None
+                except ValueError:
+                    reset_target = None
                 context.update(
                     day=day,
+                    reset_target=reset_target,
                     entry=db.get(Day, day),
                     daily_error=daily_error.get(day),
                     teams=db.scalars(select(Team).order_by(Team.name_key)).all(),
@@ -646,6 +660,26 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             flash(f"Reset {day.isoformat()}. The saved challenge link and rankings have been cleared.")
         else:
             flash(f"There was nothing to reset for {day.isoformat()}.")
+        return redirect(url_for("admin"), code=303)
+
+    @app.post("/admin/daily/wipe")
+    def wipe_daily_progress():
+        require_admin()
+        require_csrf()
+        if request.form.get("confirmation") != "WIPE PROGRESS":
+            flash("Type WIPE PROGRESS to confirm clearing every saved challenge and result.")
+            return redirect(url_for("admin"), code=303)
+
+        with rankings_lock:
+            with write_session(engine) as db:
+                wiped = wipe_progress(db)
+            refreshed.clear()
+            daily_error.clear()
+
+        if wiped:
+            flash("All saved challenge links, rankings, and round data were cleared.")
+        else:
+            flash("There was no challenge progress to wipe.")
         return redirect(url_for("admin"), code=303)
 
     @app.post("/admin/users/<int:user_id>/<action>")

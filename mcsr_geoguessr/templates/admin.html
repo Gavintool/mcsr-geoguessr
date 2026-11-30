@@ -1,7 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Organizer{% endblock %}
 {% block page_class %}organizer{% endblock %}
-{% block heading %}<h1>Organizer</h1>{% endblock %}
+{% block heading %}
+  <h1>Organizer</h1>
+  <nav class="organizer-nav" aria-label="Organizer">
+    <a href="{{ url_for('public') }}">Daily board</a>
+    <a href="{{ url_for('archive') }}">Archive</a>
+    {% if logged_in %}<a href="#beta-resets">Beta resets</a>{% endif %}
+  </nav>
+{% endblock %}
 {% macro form_token() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
 {% macro review_button(user, nick, action, label) %}
   <form class="inline" method="post" action="{{ url_for('review_access', user_id=user.id, action=action) }}">
@@ -48,18 +55,35 @@
           </form>
         {% endif %}
       </div>
-      <details>
+    </section>
+
+    <section id="beta-resets" aria-labelledby="beta-resets-heading">
+      <h2 id="beta-resets-heading">Beta resets</h2>
+      <p class="note">Resets clear challenge progress on this site. Accounts, profiles, teams, and team assignments stay. GeoGuessr keeps its original games.</p>
+      <details class="reset-option"{% if reset_target %} open{% endif %}>
         <summary>Reset day</summary>
-        <p class="note">Deletes that date’s challenge link and rankings. Players and teams stay. You can then create a new 10-round NMPZ challenge.</p>
+        <p class="note">Clear the challenge link, rankings, and round data for one date.</p>
         <form method="post" action="{{ url_for('reset_day') }}">
           {{ form_token() }}
           <div class="row">
             <label for="reset-day">Date</label>
-            <input id="reset-day" name="day" type="date" value="{{ day.isoformat() }}" required>
+            <input id="reset-day" name="day" type="date" value="{{ (reset_target or day).isoformat() }}" required>
           </div>
           <p><label class="check"><input name="confirm" type="checkbox" value="yes" required>
-            Delete the challenge link and rankings for this date</label></p>
+            Clear progress for this date</label></p>
           <button type="submit">Reset day</button>
+        </form>
+      </details>
+      <details class="reset-option">
+        <summary>Wipe all challenge progress</summary>
+        <p class="note">Clear every saved challenge link, ranking, and round result. This empties the archive and resets all-time standings. The daily schedule can create a fresh challenge for today.</p>
+        <form method="post" action="{{ url_for('wipe_daily_progress') }}">
+          {{ form_token() }}
+          <div class="row">
+            <label for="wipe-confirmation">Type WIPE PROGRESS to confirm</label>
+            <input id="wipe-confirmation" name="confirmation" type="text" autocomplete="off" required>
+          </div>
+          <button type="submit">Wipe progress</button>
         </form>
       </details>
     </section>

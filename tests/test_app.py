@@ -623,6 +623,72 @@ def test_reset_today_clears_challenge_and_rankings_and_allows_recreate(reset_day
         assert db.get(Day, today).challenge_token == "replacement"
 
 
+def test_archive_lists_past_challenges_and_links_to_organizer_reset(reset_day_app):
+    app, organizer, today, _ = reset_day_app
+    yesterday = today - timedelta(days=1)
+    earlier = today - timedelta(days=2)
+    with write_session(app.extensions["scoreboard_db"]) as db:
+        db.add(Day(date=earlier, challenge_url=LINK + "-earlier", title="Earlier challenge"))
+        db.add(Day(date=today - timedelta(days=3), title="Cleared challenge"))
+        db.add(Day(date=today + timedelta(days=1), challenge_url=LINK + "-future"))
+
+    guest = app.test_client()
+    archive = guest.get("/archive")
+    assert archive.status_code == 200 and archive.headers["Cache-Control"] == "no-store"
+    dates = re.findall(rb'<time datetime="([^"]+)">', archive.data)
+    assert dates == [yesterday.isoformat().encode(), earlier.isoformat().encode()]
+    assert f'href="/days/{yesterday}"'.encode() in archive.data
+    assert b"Day 12" in archive.data and b"Earlier challenge" in archive.data
+    assert b"Cleared challenge" not in archive.data and LINK.encode() not in archive.data
+    assert b"Reset day" not in archive.data
+    nav = re.search(rb'<nav class="tabs".*?</nav>', organizer.get("/archive").data, re.S)[0]
+    assert b'href="/admin">Organizer</a>' in nav
+    reset_path = f"/admin?reset_day={yesterday.isoformat()}#beta-resets"
+    assert f'href="{reset_path}"'.encode() in organizer.get("/archive").data
+    page = organizer.get(reset_path).data
+    assert b'<details class="reset-option" open>' in page
+    assert f'id="reset-day" name="day" type="date" value="{yesterday}"'.encode() in page
+    organizer.post("/admin/daily/reset", data={
+        "day": yesterday.isoformat(), "confirm": "yes", "csrf": csrf(organizer),
+    })
+    assert f'href="/days/{yesterday}"'.encode() not in guest.get("/archive").data
+    assert f'href="/days/{earlier}"'.encode() in guest.get("/archive").data
+
+
+def test_wipe_requires_organizer_and_confirmation_and_preserves_profiles(reset_day_app, setup_app):
+    app, organizer, today, _ = reset_day_app
+    guest = app.test_client()
+    path = "/admin/daily/wipe"
+    form = {"confirmation": "WIPE PROGRESS"}
+    assert guest.get(path).status_code == 405
+    assert guest.post(path, data={**form, "csrf": csrf(guest)}).status_code == 403
+    assert guest.post(path, data=form, headers={"X-Admin-Key": setup_app}).status_code == 403
+    assert organizer.post(path, data=form).status_code == 403
+    token = csrf(organizer)
+    response = organizer.post(path, data={"csrf": token}, follow_redirects=True)
+    assert b"Type WIPE PROGRESS to confirm clearing" in response.data
+    engine = app.extensions["scoreboard_db"]
+    with write_session(engine) as db:
+        assert db.get(Result, (today, "runner")).total_score == 12345
+        db.get(Player, "runner").pronouns = "they/them"
+
+    for expected in (b"All saved challenge links", b"There was no challenge progress to wipe."):
+        result = organizer.post(path, data={**form, "csrf": token}, follow_redirects=True)
+        assert expected in result.data
+    assert b"No past challenges yet." in guest.get("/archive").data
+    assert b"2,468" not in guest.get("/leaderboards").data
+    with Session(engine) as db:
+        for model in (Result, ResultRound, DayLocation):
+            assert db.scalars(select(model)).all() == []
+        for day in db.scalars(select(Day)):
+            assert (day.challenge_url, day.challenge_token) == (None, None)
+            assert (day.title, day.number, day.mcsr_seed) == ("Race", 12, "123")
+        assert db.get(Player, "runner").pronouns == "they/them"
+        assert db.get(User, 1).status == "approved"
+        assert db.get(Membership, "runner").team_id == 1
+        assert db.get(Team, 1).name == "Red"
+
+
 def test_reset_requires_confirmation(reset_day_app):
     app, client, today, _ = reset_day_app
     response = client.post("/admin/daily/reset", data={
@@ -657,7 +723,8 @@ def test_reset_handles_missing_day_and_invalid_date(reset_day_app, day, message)
     assert message in response.data
 
 
-def test_reset_rolls_back_rankings_deletion_if_challenge_update_fails(reset_day_app):
+@pytest.mark.parametrize("path", ("/admin/daily/reset", "/admin/daily/wipe"))
+def test_reset_rolls_back_rankings_deletion_if_challenge_update_fails(reset_day_app, path):
     app, client, today, _ = reset_day_app
     engine = app.extensions["scoreboard_db"]
     with engine.begin() as db:
@@ -666,8 +733,9 @@ def test_reset_rolls_back_rankings_deletion_if_challenge_update_fails(reset_day_
             WHEN NEW.challenge_token IS NULL
             BEGIN SELECT RAISE(ABORT, 'reset failed'); END
         """)
-    response = client.post("/admin/daily/reset", data={
-        "day": today.isoformat(), "confirm": "yes", "csrf": csrf(client),
+    response = client.post(path, data={
+        "day": today.isoformat(), "confirm": "yes", "confirmation": "WIPE PROGRESS",
+        "csrf": csrf(client),
     })
     assert response.status_code == 503
     with Session(engine) as db:
