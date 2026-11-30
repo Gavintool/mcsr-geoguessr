@@ -69,13 +69,15 @@ def test_demo_public_and_empty_day(setup_app, monkeypatch):
     first.extensions["scoreboard_db"].dispose()
     client = app.test_client()
     page = client.get("/").get_data(as_text=True)
-    assert '<dt>MCSR seed</dt>\n      <dd class="empty">—</dd>' in page
+    assert '<h2 id="podium-heading">Team podium</h2>' in page
+    assert re.search(r'podium-place-1.*?<strong class="podium-name">Red</strong>.*?2,481 pts', page, re.S)
     assert "exampletoken" not in page
     team_points(client.get("/"), "Red", 2481)
-    assert '<table aria-labelledby="rankings-heading">' in page
-    assert '<td class="unmapped">—</td>' in page
+    assert '<table aria-labelledby="rankings-heading">' not in page
+    assert '<td class="unmapped">—</td>' in client.get("/leaderboards").get_data(as_text=True)
     empty = client.get("/days/2000-01-01").get_data(as_text=True)
-    assert '<dt>GeoGuessr</dt>' in empty and "No rankings yet." in empty
+    assert "The podium will appear when a team posts a result." in empty
+    assert "No scores yet." in empty
     assert client.get("/days/20000101").status_code == 404
     assert client.get("/health").data == b"ok\n"
 
@@ -196,7 +198,7 @@ def test_replacing_challenge_clears_previous_rankings(setup_app):
     assert client.post("/admin/login", data={"key": setup_app, "csrf": csrf(client)}).status_code == 303
     page = client.get(f"/days/{DATE}").data
     assert (LINK + "2").encode() in page
-    assert b"No rankings yet" in page
+    assert b"No scores yet" in page
 
 
 @pytest.fixture
@@ -708,7 +710,7 @@ def test_public_first_open_cache_expiry_and_forced_refresh(setup_app, monkeypatc
     fetch.assert_not_called()
     page = client.get("/")
     assert page.status_code == 200
-    assert b"1,234" in page.data
+    assert b"12,345 <span>pts</span>" in page.data
     assert LINK.encode() not in page.data
     with Session(app.extensions["scoreboard_db"]) as db:
         day = db.scalar(select(Day.date))
@@ -847,6 +849,7 @@ def test_day_and_historical_map_spoilers(spoilers):
                 page = client.get(path + suffix)
                 assert page.status_code == 200 and page.headers["Cache-Control"] == "no-store"
                 assert b"after you have a result for this day" in page.data
+                assert page.data.count(b"Revealed after your result.") == 2
                 for hidden in (official, guess, b"-79.65432", b"-80.87654", b"round-pins",
                                b"3,456", b"https://www.google.com/maps/"):
                     assert hidden not in page.data
@@ -854,6 +857,9 @@ def test_day_and_historical_map_spoilers(spoilers):
             page = client.get(path)
             assert page.headers["Cache-Control"] == "no-store"
             assert official in page.data and b"round-pins" in page.data
+            assert f'href="{path}?player=runner&amp;round=1#locations"'.encode() in page.data
+            assert f'href="{path}?round=2#locations">Round 2'.encode() in page.data
+            assert b"1,239 avg pts" in page.data
             assert f'href="{path}?round=1#locations"'.encode() in page.data
             round_page = client.get(path + "?round=1")
             assert all(value in round_page.data for value in (official, guess, b"Round 1", b"3,456"))
@@ -1029,7 +1035,7 @@ def test_startup_adds_pronouns_and_avatar_to_existing_players(setup_app):
         assert db.get(PlayerAvatar, "runner") is None
 
 
-def test_board_preview_links_to_full_daily_rankings(setup_app):
+def test_individual_rankings_have_their_own_page(setup_app):
     rankings = parse_rankings([
         {"userId": f"runner-{index}", "playerName": f"Runner {index:02}", "totalScore": 2000 - index}
         for index in range(1, 12)
@@ -1038,8 +1044,9 @@ def test_board_preview_links_to_full_daily_rankings(setup_app):
     client.post("/admin/challenge", data={"day": DATE, "url": LINK}, headers={"X-Admin-Key": setup_app})
     path = f"/days/{DATE}"
     board_page = client.get(path)
-    assert b"Runner 10" in board_page.data and b"Runner 11" not in board_page.data
-    assert f'href="{path}/leaderboards#rankings-heading"'.encode() in board_page.data
+    assert b"Runner 01" in board_page.data
+    assert b"Runner 10" not in board_page.data and b"Runner 11" not in board_page.data
+    assert f'href="{path}/leaderboards"'.encode() in board_page.data
     full_page = client.get(path + "/leaderboards")
     assert b"Runner 11" in full_page.data
     assert f'href="{path}?player=runner-11#locations"'.encode() in full_page.data
@@ -1073,8 +1080,8 @@ def test_custom_display_name_survives_import_and_reconnect(spoilers, profiles):
         assert save(name).status_code == 400
     board = guest.get("/").data
     assert re.search(rb"<li>\s*Daily Runner", board)
-    assert re.search(rb"<td>\s*Daily Runner", board)
-    assert b"Daily Runner" in guest.get("/leaderboards").data
+    assert re.search(rb'<dd class="highlight-detail">\s*Daily Runner', board)
+    assert re.search(rb"<td>\s*Daily Runner", guest.get("/leaderboards").data)
 
     rankings = parse_rankings([
         {"userId": "runner", "playerName": "Imported Runner", "totalScore": 5009},

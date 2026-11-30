@@ -1,6 +1,7 @@
 {% from "preferences.html" import avatar_content, preferences, profile_save with context %}
 <div class="account-control" data-account-state="{{ account.state }}">
-  {% if account.state == "guest" %}
+  {% set on_board = request.endpoint in ('public', 'leaderboards') %}
+  {% if account.state == "guest" and not on_board %}
     <a href="{{ url_for('connect') }}">Connect GeoGuessr</a>
   {% endif %}
   <details class="account-menu">
@@ -9,10 +10,13 @@
         {{ avatar_content(account.avatar) }}
       </summary>
     {% else %}
-      <summary>Appearance</summary>
+      <summary>{{ "Account" if on_board else "Appearance" }}</summary>
     {% endif %}
     <div class="account-panel">
       <div class="account-panel-content">
+        {% if on_board and account.state == "guest" %}
+          <p class="account-name"><a href="{{ url_for('connect') }}">Connect GeoGuessr</a></p>
+        {% endif %}
         {% if account.avatar %}<p class="account-name">{{ account.avatar.alt }}</p>{% endif %}
         <div class="appearance" role="group" aria-label="Appearance" hidden>
           <span>Appearance</span>
@@ -20,7 +24,13 @@
           <button class="text-button" type="button" data-appearance="dark" aria-pressed="false">Dark</button>
         </div>
         {% if account.state == "connected" %}
+          {% if on_board and viewer and viewer.status != "approved" and not organizer %}
+            <p><a href="{{ url_for('request_access') }}">{{ "Access requested" if viewer.status == "pending" else "Access denied" }}</a></p>
+          {% endif %}
           {{ preferences(account, 'account-', request.full_path if request.query_string else request.path, 'account-profile-form') }}
+        {% endif %}
+        {% if on_board and not account.organizer %}
+          <p class="form-actions"><a href="{{ url_for('admin') }}">Organizer</a></p>
         {% endif %}
         {% if account.avatar %}
           <div class="form-actions">

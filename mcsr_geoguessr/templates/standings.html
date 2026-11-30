@@ -17,13 +17,13 @@
     aria-label="{{ player.display_name }}, {{ points }} points, round breakdown">{{ "{:,}".format(points) }}</a>
 {% endmacro %}
 
-{% macro teams_table(heading, limit=none) %}
+{% macro teams_table(heading) %}
   <section aria-labelledby="teams-heading">
     <div class="section-head"><h2 id="teams-heading">{{ heading }}</h2></div>
     <table aria-labelledby="teams-heading">
       <thead><tr><th scope="col">#</th><th scope="col">Team</th><th scope="col" class="num">Points</th></tr></thead>
       <tbody>
-        {% for name, points, members in teams[:limit] %}
+        {% for name, points, members in teams %}
           <tr>
             <td class="place">{{ loop.index }}</td>
             <td>
@@ -47,20 +47,17 @@
         {% endfor %}
       </tbody>
     </table>
-    {% if limit and teams|length > limit %}
-      <p class="note"><a href="{{ url_for('leaderboards', day=request.view_args.get('day')) }}#teams-heading">All daily teams</a></p>
-    {% endif %}
   </section>
 {% endmacro %}
 
-{% macro daily_table(heading, limit=none) %}
+{% macro daily_table(heading) %}
   {% set peak = dilute(rankings|map(attribute='Result.total_score')|max) if rankings else 0 %}
   <section aria-labelledby="rankings-heading">
     <div class="section-head"><h2 id="rankings-heading">{{ heading }}</h2></div>
     <table aria-labelledby="rankings-heading">
       <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col">Team</th><th scope="col" class="num">Points</th></tr></thead>
       <tbody>
-        {% for row in rankings[:limit] %}
+        {% for row in rankings %}
           {% set points = dilute(row.Result.total_score) %}
           <tr>
             <td class="place">{{ row.Result.placement }}</td>
@@ -73,8 +70,5 @@
         {% endfor %}
       </tbody>
     </table>
-    {% if limit and rankings|length > limit %}
-      <p class="note"><a href="{{ url_for('leaderboards', day=request.view_args.get('day')) }}#rankings-heading">All daily players</a></p>
-    {% endif %}
   </section>
 {% endmacro %}

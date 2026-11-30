@@ -121,7 +121,9 @@ def board(db, day):
         rows = contributions.get(team.id, ())
         points = team_day_score(result.total_score for _, result in rows if result is not None)
         teams.append((team.name, points, rows))
-    teams.sort(key=lambda team: (-team[1], team[0].casefold()))
+    teams.sort(key=lambda team: (
+        -team[1], not any(result is not None for _, result in team[2]), team[0].casefold(),
+    ))
     return teams, rankings
 
 
@@ -141,7 +143,7 @@ def total_standings(db):
     ))
 
 
-def reveal_board(db, day, viewer, organizer, *, player_id, round_index):
+def reveal_board(db, day, viewer, organizer):
     can_reveal = True
     if not organizer:
         if viewer is None:
@@ -154,13 +156,9 @@ def reveal_board(db, day, viewer, organizer, *, player_id, round_index):
     locations = db.scalars(select(DayLocation).where(
         DayLocation.day == day, can_reveal,
     ).order_by(DayLocation.round_index)).all()
-    details = []
-    if player_id is not None or round_index is not None:
-        query = select(ResultRound, Player).join(Player, Player.user_id == ResultRound.player_id)
-        query = query.where(ResultRound.day == day, can_reveal)
-        if player_id is not None:
-            query = query.where(ResultRound.player_id == player_id)
-        if round_index is not None:
-            query = query.where(ResultRound.round_index == round_index)
-        details = db.execute(query.order_by(ResultRound.round_index, Player.display_name)).all()
-    return locations, details
+    rounds = db.execute(
+        select(ResultRound, Player).join(Player, Player.user_id == ResultRound.player_id)
+        .where(ResultRound.day == day, can_reveal)
+        .order_by(ResultRound.round_index, Player.display_name, Player.user_id)
+    ).all()
+    return locations, rounds

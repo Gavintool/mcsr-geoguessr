@@ -30,7 +30,7 @@ from .models import (
     Base, ConnectVerification, Day, Membership, Player, PlayerAvatar, PlayerFlag, Team, User,
     migrate_players, migrate_users, write_session,
 )
-from .scoring import dilute
+from .scoring import dilute, format_distance, round_highlights
 from .seed import seed_demo
 from .store import (
     board, import_day, player_flags, reset_challenge, reveal_board, total_standings,
@@ -258,10 +258,17 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             round_index = request.args.get("round", type=int)
             if round_index is not None and not 1 <= round_index < 2**31:
                 abort(404)
-            locations, details = reveal_board(
-                db, current_day, viewer, organizer,
-                player_id=selected.Player.user_id if selected else None, round_index=round_index,
-            )
+            locations, rounds = reveal_board(db, current_day, viewer, organizer)
+            closest, hardest = round_highlights(locations or (), rounds)
+            best_score = max(rankings, key=lambda row: row.Result.total_score, default=None)
+            podium = [team for team in teams if any(result is not None for _, result in team[2])][:3]
+            details = []
+            if selected or round_index is not None:
+                details = [
+                    (detail, player) for detail, player in rounds
+                    if (selected is None or player.user_id == selected.Player.user_id)
+                    and (round_index is None or detail.round_index == round_index)
+                ]
             official = [point for point in locations or ()
                         if round_index is None or point.round_index == round_index]
             pins = [
@@ -274,10 +281,11 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                 for detail, player in details if detail.guess_lat is not None and detail.guess_lng is not None
             )
             return render_template(
-                "public.html", day=current_day, entry=entry, teams=teams, rankings=rankings,
+                "public.html", day=current_day, entry=entry, teams=teams, podium=podium,
                 viewer=viewer, organizer=organizer, flags_by_player=player_flags(db),
                 locations=locations, pins=pins, details=details, selected=selected,
-                round_index=round_index,
+                round_index=round_index, best_score=best_score, closest=closest,
+                hardest=hardest, format_distance=format_distance,
             )
 
     @app.get("/leaderboards")
