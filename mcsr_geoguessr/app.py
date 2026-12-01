@@ -4,7 +4,7 @@ import os
 import random
 import re
 import secrets
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
 from time import monotonic, time
@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 from flask import Flask, Response, abort, flash, redirect, render_template, request, session, url_for
+from flask.sessions import SecureCookieSessionInterface
+from itsdangerous import BadSignature
 from sqlalchemy import create_engine, delete, event, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
@@ -41,6 +43,31 @@ from .store import (
 DEFAULT_ORGANIZER_ID = "64804d254d58427977b51bf1"
 CONNECT_SECONDS = 15 * 60
 CONNECT_ATTEMPTS = 5
+VERIFIED_SESSION_LIFETIME = timedelta(days=400)
+
+
+class GeoGuessrSessionInterface(SecureCookieSessionInterface):
+    def open_session(self, app, request):
+        browser_session = super().open_session(app, request)
+        if browser_session is None or browser_session:
+            return browser_session
+
+        cookie = request.cookies.get(self.get_cookie_name(app))
+        if not cookie:
+            return browser_session
+        serializer = self.get_signing_serializer(app)
+        try:
+            data = serializer.loads(cookie, max_age=int(VERIFIED_SESSION_LIFETIME.total_seconds()))
+        except BadSignature:
+            return browser_session
+        if data.get("geoguessr_verified"):
+            return self.session_class(data)
+        return browser_session
+
+    def get_expiration_time(self, app, browser_session):
+        if browser_session.permanent and browser_session.get("geoguessr_verified"):
+            return datetime.now(timezone.utc) + VERIFIED_SESSION_LIFETIME
+        return super().get_expiration_time(app, browser_session)
 
 
 def flag(name, default=False):
@@ -95,6 +122,7 @@ def map_pin(round_index, lat, lng, label, **extra):
 def create_app(*, fetch_rankings=None, create_challenge=None):
     load_dotenv()
     app = Flask(__name__)
+    app.session_interface = GeoGuessrSessionInterface()
     admin_key = os.getenv("ADMIN_KEY", "")
     cookie = os.getenv("GEOGUESSR_NCFA", "")
     organizer_id = parse_profile(os.getenv("GEOGUESSR_ORGANIZER_ID") or DEFAULT_ORGANIZER_ID)

@@ -3,12 +3,13 @@ import json
 import re
 import secrets
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
 from threading import Barrier
 from unittest.mock import Mock
 
 import pytest
+from itsdangerous import TimestampSigner
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -242,6 +243,39 @@ def connect(client, profiles, profile_id="runner"):
     code = verification_code(start_connect(client, f"https://geoguessr.com/user/{profile_id}/stats?tab=games"))
     profiles[profile_id]["bio"] = {"text": f"Playing with MCSR. {code}"}
     return verify(client)
+
+
+def test_verified_session_survives_a_year_between_visits(profiles, monkeypatch):
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda _: int(now.timestamp()))
+    monkeypatch.setattr("mcsr_geoguessr.app.datetime", Mock(wraps=datetime, now=lambda tz: now.astimezone(tz)))
+    client = create_app().test_client()
+    assert b"Access requested" in connect(client, profiles).data
+    first_cookie = client.get_cookie("session")
+
+    now += timedelta(days=365)
+    assert client.get("/request-access").status_code == 200
+    assert first_cookie.expires > now
+    renewed_cookie = client.get_cookie("session")
+
+    now += timedelta(days=365)
+    assert renewed_cookie.expires > now
+    assert client.get("/request-access").status_code == 200
+    assert client.post("/logout", data={"csrf": csrf(client, "/request-access")}).status_code == 303
+    assert client.get("/request-access").location == "/connect"
+
+
+def test_emergency_organizer_session_expires_within_a_day(setup_app, monkeypatch):
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda _: int(now.timestamp()))
+    client = create_app().test_client()
+    assert client.post("/admin/login", data={"key": setup_app, "csrf": csrf(client)}).status_code == 303
+    assert b'id="beta-resets"' in client.get("/admin").data
+    first_cookie = client.get_cookie("session")
+
+    now += timedelta(days=1)
+    assert b'id="beta-resets"' not in client.get("/admin").data
+    assert first_cookie.expires < now
 
 
 def test_demo_account_access_and_scoring(setup_app, profiles, monkeypatch):

@@ -20,7 +20,9 @@ The **Leaderboards** tab shows daily individual, daily team, and all-time indivi
 
 ## Accounts and organizer access
 
-Choose **Connect GeoGuessr** and enter your profile URL or user ID. Open your GeoGuessr profile, add the Personal Bio widget if needed, and save the code from the connect page in your bio. Return within 15 minutes and choose **Verify bio**. You can remove the code after verification. Reconnecting requires a fresh code and keeps your access status.
+Choose **Connect GeoGuessr** and enter your profile URL or user ID. Open your GeoGuessr profile, add the Personal Bio widget if needed, and save the code from the connect page in your bio. Return within 15 minutes and choose **Verify bio**. You can remove the code after verification.
+
+After verification, you stay signed in on this browser as long as you keep visiting and the browser keeps the session cookie. Each visit renews the cookie for up to 400 days. Use **Log out** in the **Account** menu to end the session. If the browser loses the cookie, verify your bio with a fresh code. Your access status carries over.
 
 New players enter the organizer’s review queue. The request-access page shows your status, and the board reveals the challenge link after approval.
 
@@ -88,3 +90,5 @@ The tests use temporary SQLite databases, synthetic credentials, and mocked GeoG
 Startup creates tables and migrates existing SQLite and PostgreSQL databases, preserving account IDs, access status, and raw results. Players who previously signed in with email must verify their GeoGuessr profiles.
 
 `render.yaml` defines the `mcsr-geoguessr` web service and `mcsr-geoguessr-db` PostgreSQL database. The Blueprint has no hourly cron. Configure `GEOGUESSR_NCFA` on the web service for live challenge creation and rankings. Public boards and profile verification work without it. [Render Blueprint](render.yaml)
+
+Keep the session signing key stable across deploys. If you run the web service without `ADMIN_KEY`, set a stable `SECRET_KEY` before players connect.
