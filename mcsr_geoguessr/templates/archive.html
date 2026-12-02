@@ -1,40 +1,65 @@
 {% extends "board_base.html" %}
 {% block title %}Challenge archive{% endblock %}
 {% block heading %}
-  <div class="day-heading"><h1>Challenge archive</h1></div>
+  <div class="day-heading">
+    <h1>Challenge archive</h1>
+    {% if months %}
+      <form class="archive-filter" action="{{ url_for('archive') }}" method="get">
+        <label for="archive-month">Month</label>
+        <select id="archive-month" name="month">
+          <option value="">All months</option>
+          {% for key, challenges in months.items() %}
+            <option value="{{ key }}"{% if key == month %} selected{% endif %}>{{ challenges[0].date.strftime('%B %Y') }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit">Show</button>
+      </form>
+    {% endif %}
+  </div>
 {% endblock %}
 {% block content %}
-  {% if challenges %}
-    <table aria-label="Past challenges">
-      <thead>
-        <tr>
-          <th scope="col">Date</th>
-          <th scope="col">Challenge</th>
-          <th scope="col" class="num">Results</th>
-          {% if organizer %}<th scope="col" class="num">Manage</th>{% endif %}
-        </tr>
-      </thead>
-      <tbody>
-        {% for challenge in challenges %}
-          <tr>
-            <td>
-              <a href="{{ url_for('public', day=challenge.date.isoformat()) }}">
-                <time datetime="{{ challenge.date.isoformat() }}">{{ challenge.date.day }} {{ challenge.date.strftime('%B %Y') }}</time>
-              </a>
-            </td>
-            <td>
-              {% if challenge.number is not none %}Day {{ challenge.number }}{% if challenge.title %} · {% endif %}{% endif %}
-              {{ challenge.title or ('Daily challenge' if challenge.number is none else '') }}
-            </td>
-            <td class="num">{{ "{:,}".format(challenge.result_count) }}</td>
-            {% if organizer %}
-              <td class="num"><a href="{{ url_for('admin', reset_day=challenge.date.isoformat(), _anchor='beta-resets') }}" aria-label="Reset {{ challenge.date.isoformat() }}">Reset day</a></td>
-            {% endif %}
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+  {% for key, challenges in months.items() if not month or month == key %}
+    <section aria-labelledby="month-{{ key }}">
+      <div class="section-head">
+        <h2 id="month-{{ key }}">{{ challenges[0].date.strftime('%B %Y') }}</h2>
+        <span class="section-count">{{ challenges|length }} {{ 'challenge' if challenges|length == 1 else 'challenges' }}</span>
+      </div>
+      <table class="archive-table" aria-labelledby="month-{{ key }}">
+        <thead>
+          <tr><th scope="col">Challenge</th><th scope="col">Top team</th><th scope="col" class="num">Players</th><th scope="col" class="num">Scores</th></tr>
+        </thead>
+        <tbody>
+          {% for challenge in challenges %}
+            {% set iso = challenge.date.isoformat() %}
+            <tr>
+              <td>
+                <a class="archive-title" href="{{ url_for('public', day=iso) }}">{{ challenge.title or ('Day ' ~ challenge.number if challenge.number is not none else 'Daily challenge') }}</a>
+                <div class="archive-meta">
+                  <time datetime="{{ iso }}">{{ challenge.date.day }} {{ challenge.date.strftime('%b %Y') }}</time>
+                  {% if challenge.title and challenge.number is not none %}<span>Day {{ challenge.number }}</span>{% endif %}
+                </div>
+              </td>
+              <td>
+                {% if challenge.leader %}
+                  {{ challenge.leader[0] }}
+                  <span class="archive-meta">{{ "{:,}".format(challenge.leader[1]) }} pts</span>
+                {% else %}
+                  <span class="muted">{{ 'No team scores' if challenge.result_count else 'No results yet' }}</span>
+                {% endif %}
+              </td>
+              <td class="num">{{ "{:,}".format(challenge.result_count) }}</td>
+              <td class="num archive-actions">
+                <a href="{{ url_for('leaderboards', day=iso, _anchor='daily-standings') }}" aria-label="Scores for {{ iso }}">View <span aria-hidden="true">→</span></a>
+                {% if organizer %}
+                  <a class="reset-link" href="{{ url_for('admin', reset_day=iso, _anchor='beta-resets') }}" aria-label="Reset {{ iso }}">Reset day</a>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
   {% else %}
-    <p class="note">No past challenges yet.</p>
-  {% endif %}
+    <p class="board-empty">{{ 'No challenges for this month.' if month else 'No past challenges yet.' }}</p>
+  {% endfor %}
 {% endblock %}

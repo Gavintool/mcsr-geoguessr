@@ -4,11 +4,11 @@
 {% block heading %}
   <div class="day-heading">
     <div>
-      <h1>Daily Challenge</h1>
+      {% if archived %}<a class="back-link" href="{{ url_for('archive', month=day.isoformat()[:7]) }}">← Archive</a>{% endif %}
+      <h1>{{ entry.title if entry and entry.title and entry.title|lower != 'daily challenge' else 'Daily challenge' }}</h1>
       <p class="subhead">
         <time datetime="{{ day.isoformat() }}">{{ label }}</time>
         {% if entry and entry.number is not none %} · Day {{ entry.number }}{% endif %}
-        {% if entry and entry.title and entry.title|lower != 'daily challenge' %} · {{ entry.title }}{% endif %}
       </p>
     </div>
     {% if entry and entry.challenge_url and (organizer or (viewer and viewer.status == "approved")) %}
@@ -37,7 +37,7 @@
   </section>
 
   <div class="daily-results">
-    {{ teams_table("Team rankings") }}
+    {{ teams_table("Team rankings", team_totals) }}
     <section aria-labelledby="highlights-heading">
       <div class="section-head"><h2 id="highlights-heading">Daily highlights</h2></div>
       <dl class="highlights">

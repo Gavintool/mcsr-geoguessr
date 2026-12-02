@@ -17,11 +17,19 @@
     aria-label="{{ player.display_name }}, {{ points }} points, round breakdown">{{ "{:,}".format(points) }}</a>
 {% endmacro %}
 
-{% macro teams_table(heading) %}
+{% macro teams_table(heading, cumulative=none) %}
+  {% set route_day = request.view_args.get('day') %}
   <section aria-labelledby="teams-heading">
-    <div class="section-head"><h2 id="teams-heading">{{ heading }}</h2></div>
+    <div class="section-head">
+      <h2 id="teams-heading">{{ heading }}</h2>
+      {% if cumulative is not none %}<a class="section-link" href="{{ url_for('leaderboards', day=route_day, _anchor='team-totals') }}">Team standings →</a>{% endif %}
+    </div>
     <table aria-labelledby="teams-heading">
-      <thead><tr><th scope="col">#</th><th scope="col">Team</th><th scope="col" class="num">Points</th></tr></thead>
+      <thead><tr>
+        <th scope="col">#</th><th scope="col">Team</th>
+        <th scope="col" class="num">{{ 'Daily' if cumulative is not none else 'Points' }}</th>
+        {% if cumulative is not none %}<th scope="col" class="num">Total</th>{% endif %}
+      </tr></thead>
       <tbody>
         {% for name, points, members in teams %}
           <tr>
@@ -31,8 +39,8 @@
                 <summary>{{ name }}</summary>
                 <ul class="contributions">
                   {% for player, result in members %}
-                    <li>{{ player_name(player) }}
-                      {% if result %}{{ score_link(player, request.view_args.get('day'), dilute(result.total_score)) }}{% else %}0{% endif %}
+                    <li><span>{{ player_name(player) }}</span>
+                      {% if result %}{{ score_link(player, route_day, dilute(result.total_score)) }}{% else %}<span>0</span>{% endif %}
                     </li>
                   {% else %}
                     <li class="note">No members.</li>
@@ -41,9 +49,10 @@
               </details>
             </td>
             <td class="num">{{ "{:,}".format(points) }}<span class="meter" style="--share: {{ ((points * 100 / teams[0][1])|round(1)) if teams[0][1] else 0 }}%"></span></td>
+            {% if cumulative is not none %}<td class="num total-points">{{ "{:,}".format(cumulative.get(name, 0)) }}</td>{% endif %}
           </tr>
         {% else %}
-          <tr><td colspan="3" class="empty">No teams yet.</td></tr>
+          <tr><td colspan="{{ 4 if cumulative is not none else 3 }}" class="empty">{{ 'No team results for this day.' if archived else 'No teams yet.' }}</td></tr>
         {% endfor %}
       </tbody>
     </table>

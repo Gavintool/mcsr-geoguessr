@@ -129,6 +129,14 @@ class Membership(Base):
     team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), index=True)
 
 
+class TeamAssignment(Base):
+    __tablename__ = "team_assignments"
+
+    player_id: Mapped[str] = mapped_column(ForeignKey("players.user_id"), primary_key=True)
+    effective_day: Mapped[date] = mapped_column(Date, primary_key=True)
+    team_id: Mapped[int | None] = mapped_column(ForeignKey("teams.id"))
+
+
 class Result(Base):
     __tablename__ = "results"
 

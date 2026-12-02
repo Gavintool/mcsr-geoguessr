@@ -1,8 +1,10 @@
 from dataclasses import dataclass, field
+from datetime import date
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import case, delete, func, select, update
+from sqlalchemy.orm import aliased
 
-from .models import Day, DayLocation, Membership, Player, PlayerFlag, Result, ResultRound, Team
+from .models import Day, DayLocation, Membership, Player, PlayerFlag, Result, ResultRound, Team, TeamAssignment
 from .scoring import dilute, team_day_score
 
 
@@ -36,9 +38,18 @@ def wipe_progress(db):
     return bool(cleared or days)
 
 
+@dataclass
+class ArchivedChallenge:
+    date: date
+    title: str | None
+    number: int | None
+    result_count: int
+    leader: tuple[str, int] | None
+
+
 def past_challenges(db, today):
     result_count = func.count(Result.player_id)
-    return db.execute(
+    challenges = db.execute(
         select(Day.date, Day.title, Day.number, result_count.label("result_count"))
         .outerjoin(Result, Result.day == Day.date)
         .where(Day.date < today)
@@ -46,6 +57,13 @@ def past_challenges(db, today):
         .having(Day.challenge_url.is_not(None) | Day.challenge_token.is_not(None) | (result_count > 0))
         .order_by(Day.date.desc())
     ).all()
+    leaders = {}
+    for (day, team_id, name), points in team_scores(db, Result.day < today).items():
+        candidate = (-points, name.casefold(), team_id)
+        if day not in leaders or candidate < leaders[day][0]:
+            leaders[day] = (candidate, (name, points))
+    return [ArchivedChallenge(*row, leaders[row.date][1] if row.date in leaders else None)
+            for row in challenges]
 
 
 def update_linked_identity(player, name, avatar_url):
@@ -119,6 +137,13 @@ class Standing:
     days: list = field(default_factory=list)
 
 
+@dataclass
+class TeamStanding:
+    name: str
+    points: int = 0
+    days: list[tuple[date, int, int]] = field(default_factory=list)
+
+
 def player_flags(db):
     selected = {}
     for row in db.scalars(select(PlayerFlag).order_by(PlayerFlag.flag_id)):
@@ -126,12 +151,54 @@ def player_flags(db):
     return selected
 
 
-def board(db, day):
-    members = db.execute(
-        select(Player, Team, Result)
-        .outerjoin(Membership, Membership.player_id == Player.user_id)
-        .outerjoin(Team, Team.id == Membership.team_id)
+def assign_team(db, player_id, team_id, effective_day):
+    membership = db.get(Membership, player_id)
+    previous_team = membership.team_id if membership else None
+    if previous_team == team_id:
+        return
+    baseline = db.get(TeamAssignment, (player_id, date.min))
+    if baseline is None:
+        db.add(TeamAssignment(player_id=player_id, effective_day=date.min, team_id=previous_team))
+    assignment = db.get(TeamAssignment, (player_id, effective_day))
+    if assignment is None:
+        db.add(TeamAssignment(player_id=player_id, effective_day=effective_day, team_id=team_id))
+    else:
+        assignment.team_id = team_id
+    if team_id is None:
+        db.delete(membership)
+    elif membership is None:
+        db.add(Membership(player_id=player_id, team_id=team_id))
+    else:
+        membership.team_id = team_id
+
+
+def with_team_on(statement, player_id, day):
+    history = aliased(TeamAssignment)
+    effective_day = (
+        select(func.max(history.effective_day))
+        .where(history.player_id == player_id, history.effective_day <= day)
+        .correlate_except(history)
+        .scalar_subquery()
+    )
+    return (
+        statement.outerjoin(Membership, Membership.player_id == player_id)
+        .outerjoin(TeamAssignment, (TeamAssignment.player_id == player_id)
+                   & (TeamAssignment.effective_day == effective_day))
+        .outerjoin(Team, Team.id == case(
+            (TeamAssignment.player_id.is_not(None), TeamAssignment.team_id), else_=Membership.team_id,
+        ))
+    )
+
+
+def board(db, day, *, archived):
+    statement = (
+        select(Player, Team, Result).select_from(Player)
         .outerjoin(Result, (Result.player_id == Player.user_id) & (Result.day == day))
+    )
+    if archived:
+        statement = statement.where(Result.player_id.is_not(None))
+    members = db.execute(
+        with_team_on(statement, Player.user_id, day)
         .order_by(Player.display_name, Player.user_id)
     ).all()
     rankings = sorted(
@@ -145,12 +212,34 @@ def board(db, day):
     teams = []
     for team in db.scalars(select(Team)):
         rows = contributions.get(team.id, ())
+        if archived and not rows:
+            continue
         points = team_day_score(result.total_score for _, result in rows if result is not None)
         teams.append((team.name, points, rows))
     teams.sort(key=lambda team: (
         -team[1], not any(result is not None for _, result in team[2]), team[0].casefold(),
     ))
     return teams, rankings
+
+
+def team_scores(db, date_filter):
+    statement = select(Result.day, Team.id, Team.name, Result.total_score).select_from(Result)
+    rows = db.execute(with_team_on(statement, Result.player_id, Result.day)
+                      .where(date_filter, Team.id.is_not(None)).order_by(Result.day))
+    scores = {}
+    for day, team_id, name, raw in rows:
+        key = (day, team_id, name)
+        scores[key] = scores.get(key, 0) + dilute(raw)
+    return scores
+
+
+def team_standings(db, through):
+    standings = {}
+    for (day, team_id, name), points in team_scores(db, Result.day <= through).items():
+        standing = standings.setdefault(team_id, TeamStanding(name))
+        standing.points += points
+        standing.days.append((day, points, standing.points))
+    return sorted(standings.values(), key=lambda row: (-row.points, row.name.casefold()))
 
 
 def total_standings(db):

@@ -4,41 +4,83 @@
 {% block heading %}
   <div class="day-heading">
     <div>
+      {% if archived %}<a class="back-link" href="{{ board_url }}">← Daily board</a>{% endif %}
       <h1>Leaderboards</h1>
-      <p class="subhead"><time datetime="{{ day.isoformat() }}">{{ label }}</time></p>
+      <p class="subhead">Team totals through <time datetime="{{ day.isoformat() }}">{{ label }}</time></p>
     </div>
+    <nav class="board-jumps" aria-label="Leaderboard sections">
+      <a href="#team-totals">Teams</a>
+      <a href="#total-heading">Players</a>
+      <a href="#daily-standings">Daily scores</a>
+    </nav>
   </div>
 {% endblock %}
 {% block content %}
   <div class="standings-grid leaderboards-grid">
-    {{ daily_table("Daily individual") }}
-    {{ teams_table("Daily team") }}
+    <section id="team-totals" aria-labelledby="team-totals-heading">
+      <div class="section-head"><h2 id="team-totals-heading">Total team</h2></div>
+      <table aria-labelledby="team-totals-heading">
+        <thead><tr><th scope="col">#</th><th scope="col">Team</th><th scope="col" class="num">Days</th><th scope="col" class="num">Points</th></tr></thead>
+        <tbody>
+          {% for row in team_totals %}
+            <tr>
+              <td class="place">{{ loop.index }}</td>
+              <td>
+                <details>
+                  <summary>{{ row.name }}</summary>
+                  <table class="score-history" aria-label="{{ row.name }} score history">
+                    <thead><tr><th scope="col">Date</th><th scope="col" class="num">Daily</th><th scope="col" class="num">Total</th></tr></thead>
+                    <tbody>
+                      {% for date, points, running in row.days|reverse %}
+                        <tr>
+                          <td><a href="{{ url_for('public', day=date.isoformat(), _anchor='teams-heading') }}"><time datetime="{{ date.isoformat() }}">{{ date.strftime('%d %b %Y') }}</time></a></td>
+                          <td class="num">{{ "{:,}".format(points) }}</td>
+                          <td class="num">{{ "{:,}".format(running) }}</td>
+                        </tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                </details>
+              </td>
+              <td class="num muted">{{ row.days|length }}</td>
+              <td class="num total-points">{{ "{:,}".format(row.points) }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="4" class="empty">No team scores through this date.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+    <section aria-labelledby="total-heading">
+      <div class="section-head"><h2 id="total-heading">Total individual</h2><span class="section-count">All recorded dates</span></div>
+      <table aria-labelledby="total-heading">
+        <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col" class="num">Points</th></tr></thead>
+        <tbody>
+          {% for row in totals %}
+            <tr>
+              <td class="place">{{ loop.index }}</td>
+              <td>{{ player_name(row.player) }}</td>
+              <td class="num">
+                <details>
+                  <summary aria-label="{{ row.player.display_name }}, {{ row.points }} points, daily scores">{{ "{:,}".format(row.points) }}</summary>
+                  <ul class="contributions">
+                    {% for date, points in row.days %}
+                      <li><time datetime="{{ date.isoformat() }}">{{ date.isoformat() }}</time>
+                        {{ score_link(row.player, date.isoformat(), points) }}</li>
+                    {% endfor %}
+                  </ul>
+                </details>
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="3" class="empty">No rankings yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
   </div>
-  <section aria-labelledby="total-heading">
-    <div class="section-head"><h2 id="total-heading">Total individual</h2></div>
-    <table aria-labelledby="total-heading">
-      <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col" class="num">Points</th></tr></thead>
-      <tbody>
-        {% for row in totals %}
-          <tr>
-            <td class="place">{{ loop.index }}</td>
-            <td>{{ player_name(row.player) }}</td>
-            <td class="num">
-              <details>
-                <summary aria-label="{{ row.player.display_name }}, {{ row.points }} points, daily scores">{{ "{:,}".format(row.points) }}</summary>
-                <ul class="contributions">
-                  {% for date, points in row.days %}
-                    <li><time datetime="{{ date.isoformat() }}">{{ date.isoformat() }}</time>
-                      {{ score_link(row.player, date.isoformat(), points) }}</li>
-                  {% endfor %}
-                </ul>
-              </details>
-            </td>
-          </tr>
-        {% else %}
-          <tr><td colspan="3" class="empty">No rankings yet.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </section>
+  <div class="standings-grid leaderboards-grid" id="daily-standings">
+    {{ teams_table("Daily team") }}
+    {{ daily_table("Daily individual") }}
+  </div>
 {% endblock %}

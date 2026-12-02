@@ -1,6 +1,6 @@
 # MCSR × GeoGuessr
 
-A daily GeoGuessr team scoreboard for the Minecraft speedrunning community. The daily board shows the top-three team podium, full team rankings, daily highlights, and a round map.
+A daily GeoGuessr scoreboard for the Minecraft speedrunning community. Follow team totals as they build across challenges, or open the archive to review a specific day.
 
 ## Local setup
 
@@ -18,10 +18,10 @@ Open [Today](http://127.0.0.1:5000/) or use `/days/YYYY-MM-DD` for a particular 
 
 ## Read the results
 
-- **Daily board** shows the podium after a team posts a result. Expand a team in **Team rankings** to see each member’s contribution.
+- **Daily board** ranks teams by daily score and shows each team’s running total beside it. Expand a team in **Team rankings** to see each member’s contribution.
 - **Best score** shows the highest raw individual GeoGuessr total. **Best guess** shows the closest recorded guess to an official location. **Hardest round** shows the round with the lowest average raw score and the number of scores included.
-- **Archive** lists past challenges newest first. Open a date to see its saved board.
-- **Leaderboards** shows daily individual, daily team, and all-time individual standings. Open a player’s daily score for their round breakdown.
+- **Archive** groups saved challenges by month and shows the top team and player count for each day. Select a month to narrow the list. Open a challenge for its saved board or choose **View** in the **Scores** column for its daily standings.
+- **Leaderboards** shows daily team and individual scores, cumulative team standings, and all-time individual standings. Expand a team under **Total team** to see the daily points and running subtotal for each date. On dated boards, team totals run through the selected date. Open a player’s daily score for their round breakdown.
 
 Best Guess, Hardest Round, and the round breakdowns become visible after you have a result for that date. Organizers can see them for any date. Map pins appear when GeoGuessr supplies coordinates.
 
@@ -37,7 +37,7 @@ The organizer connects with the configured GeoGuessr account. The default user I
 
 Approved players and organizers can play the challenge in a new tab. Connected players can open their avatar menu or visit `/profile` to change their display name, photo, pronouns, and flags. Pronouns and flags appear alongside player names in standings and team contributions.
 
-**Grant** assigns an unassigned player to a randomly selected existing team. If there are no teams, the player is approved and stays unassigned. After a team exists, grant again or assign the player manually. Repeated approval keeps existing assignments, and denial revokes challenge access while preserving membership. Team edits apply across dates because scoring uses current membership.
+**Grant** assigns an unassigned player to a randomly selected existing team. If there are no teams, the player is approved and stays unassigned. After a team exists, grant again or assign the player manually. Repeated approval keeps existing assignments, and denial revokes challenge access while preserving membership. Team changes take effect today. Earlier scores stay with the team credited on their challenge date.
 
 The site defaults to dark mode. Open **Account** or your avatar menu and choose **Light** or **Dark** to save your preference in that browser.
 
@@ -63,7 +63,7 @@ Open **Organizer → Beta resets**.
 - **Reset day** clears the saved challenge link, rankings, and round data for one date. Select the date and check the confirmation box. You can also use **Reset day** from an Archive row to fill in that date.
 - **Wipe all challenge progress** clears saved challenge links, rankings, and round data for every date. This empties the archive and all-time standings. Type `WIPE PROGRESS` to confirm.
 
-Both actions preserve connected accounts, profile settings, teams, and assignments. GeoGuessr retains its original games. With daily creation configured, the next visit to today’s board can create a fresh challenge.
+Both actions preserve connected accounts, profile settings, teams, and assignment history. Team and individual totals recalculate from the remaining results. GeoGuessr retains its original games. With daily creation configured, the next visit to today’s board can create a fresh challenge.
 
 ## Environment
 
@@ -89,7 +89,9 @@ Organizer accepts HTTPS GeoGuessr challenge and results URLs. Refresh uses the u
 
 A successful refresh stores scores, placements, and available round details. It fills missing official locations as they become available. Replacing or resetting a challenge clears its saved results, round details, and locations. A failed import leaves the saved challenge and rankings intact, including a token saved by daily creation before its first import. Individual placement uses explicit API placements or the order of the API's highscores list. Unordered fixtures sort by descending score, then by case-folded display name and user ID.
 
-Each raw daily total is divided by ten and rounded down for the scoreboard. For example, 19,318 raw becomes 1,931 points. A team sums the daily points of its current members. Total individual standings sum each player’s daily points across stored dates. A round breakdown shows the original score and the points for each available round. Unassigned players still appear in individual rankings. Among teams tied on points, teams with a daily result come first, then names sort alphabetically within each group.
+Each raw daily total is divided by ten and rounded down for the scoreboard. For example, 19,318 raw becomes 1,931 points. A team’s daily score adds the points of the players assigned to it on that challenge date. Its running total adds those daily scores. Total individual standings add each player’s daily points across stored dates. Unassigned players still appear in individual rankings. Among teams tied on daily points, teams with a result come first, then names sort alphabetically within each group.
+
+For dates before assignment history was introduced, the app uses the existing roster as its starting point. The app creates the history table at startup in SQLite and PostgreSQL.
 
 When `GEOGUESSR_TIMEOUT_PLAY=true` and the first rankings fetch is empty, the server can start the challenge using the configured GeoGuessr account, submit timeout guesses, and fetch rankings again. This records a run on the cookie account. The loop has a ten-round cap and shares the import's request time budget. Entries whose guess data shows a timeout in every round are filtered out. [Reference bot implementation](https://github.com/ldcWV/daily-geoguessr-bot/blob/main/browser_side.py)
 

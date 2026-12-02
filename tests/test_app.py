@@ -130,7 +130,8 @@ def test_import_refresh_assignment_and_unassignment(setup_app):
     login = client.post("/admin/login", data={"key": setup_app, "csrf": csrf(client)})
     assert login.status_code == 303
     token = csrf(client)
-    challenge = {"day": DATE, "url": LINK, "csrf": token}
+    today = re.search(rb'id="reset-day"[^>]+value="([^"]+)"', client.get("/admin").data)[1].decode()
+    challenge = {"day": today, "url": LINK, "csrf": token}
     assert client.post("/admin/challenge", data=challenge).status_code == 303
     for name in ("Red", "rED"):
         assert client.post("/admin/teams", headers={"X-Admin-Key": setup_app},
@@ -147,7 +148,7 @@ def test_import_refresh_assignment_and_unassignment(setup_app):
     assert client.post("/admin/memberships", data={
         "player_id": "alice", "team_id": team_id + 1, "csrf": token,
     }).status_code == 404
-    page = f"/days/{DATE}"
+    page = f"/days/{today}"
     team_points(client.get(page), "Red", 340)
     assert b"Chloe" in client.get(page).data
     scores["Alice"] = 6000
@@ -689,6 +690,60 @@ def test_archive_lists_past_challenges_and_links_to_organizer_reset(reset_day_ap
     assert f'href="/days/{earlier}"'.encode() in guest.get("/archive").data
 
 
+def test_team_totals_and_archive_preserve_dated_assignments(reset_day_app):
+    app, organizer, today, _ = reset_day_app
+    guest = app.test_client()
+    yesterday = today - timedelta(days=1)
+    older = yesterday.replace(day=1) - timedelta(days=1)
+    with write_session(app.extensions["scoreboard_db"]) as db:
+        db.add(Team(id=2, name="Blue", name_key="blue"))
+        db.add(Player(user_id="newcomer", display_name="Newcomer"))
+        db.add(Day(date=older, title="Older challenge"))
+        db.flush()
+        db.add_all([
+            Result(day=older, player_id="runner", placement=2, total_score=19),
+            Result(day=older, player_id="newcomer", placement=1, total_score=29),
+        ])
+
+    assert b'<td class="num total-points">2,469</td>' in guest.get("/").data
+    token = csrf(organizer)
+    change = {"player_id": "runner", "team_id": "2", "csrf": token}
+    assert organizer.post("/admin/memberships", data=change).status_code == 303
+    assert organizer.post("/admin/memberships", data={**change, "player_id": "newcomer"}).status_code == 303
+
+    board_page = guest.get("/")
+    team_points(board_page, "Blue", 1234)
+    assert b'<td class="num total-points">1,235</td>' in board_page.data
+    archived_board = guest.get(f"/days/{yesterday}")
+    team_points(archived_board, "Red", 1234)
+    assert b"Blue" not in archived_board.data
+    assert b'<td class="num total-points">1,235</td>' in archived_board.data
+
+    standings = guest.get("/leaderboards").data
+    red = re.search(rb'<table class="score-history" aria-label="Red score history">(.*?)</table>', standings, re.S)[1]
+    assert f'href="/days/{yesterday}#teams-heading"'.encode() in red
+    assert re.search(rb'<td class="num">1,234</td>\s*<td class="num">1,235</td>', red)
+    dated = guest.get(f"/days/{yesterday}/leaderboards").data
+    assert b'aria-label="Blue score history"' not in dated
+    assert b'<td class="num total-points">1,235</td>' in dated
+    older_scores = guest.get(f"/days/{older}/leaderboards").data
+    assert re.search(rb'Newcomer\s*</td>\s*<td class="unmapped">', older_scores)
+
+    archive = guest.get(f"/archive?month={older.isoformat()[:7]}").data
+    assert b"Older challenge" in archive and b"Race" not in archive
+    assert f'href="/days/{older}/leaderboards#daily-standings"'.encode() in archive
+    assert b"1 pts" in archive
+    assert guest.get("/archive?month=2026-13").status_code == 404
+    assert guest.get("/archive?month=0001-01").status_code == 200
+
+    assert organizer.post("/admin/memberships", data={**change, "team_id": ""}).status_code == 303
+    assert b'aria-label="Blue score history"' not in guest.get("/leaderboards").data
+    team_points(guest.get(f"/days/{yesterday}"), "Red", 1234)
+    organizer.post("/admin/daily/reset", data={"day": yesterday, "confirm": "yes", "csrf": token})
+    assert b'<td class="num total-points">1</td>' in guest.get("/leaderboards").data
+    assert f'href="/days/{yesterday}"'.encode() not in guest.get("/archive").data
+
+
 def test_wipe_requires_organizer_and_confirmation_and_preserves_profiles(reset_day_app, setup_app):
     app, organizer, today, _ = reset_day_app
     guest = app.test_client()
@@ -930,10 +985,9 @@ def spoilers(setup_app, profiles):
             "day": day.isoformat(), "url": LINK.removesuffix("sample") + token, "csrf": csrf(admin),
         }).status_code == 303
     admin.post("/admin/teams", data={"name": "Red", "csrf": csrf(admin)})
-    with Session(app.extensions["scoreboard_db"]) as db:
+    with write_session(app.extensions["scoreboard_db"]) as db:
         team_id = db.scalar(select(Team.id))
-    for uid in ("runner", "other"):
-        admin.post("/admin/memberships", data={"player_id": uid, "team_id": team_id, "csrf": csrf(admin)})
+        db.add_all(Membership(player_id=uid, team_id=team_id) for uid in ("runner", "other"))
     runner, other, spectator, guest = (app.test_client() for _ in range(4))
     for client, uid in ((runner, "runner"), (other, "other"), (spectator, "spectator")):
         assert b"Access requested" in connect(client, profiles, uid).data
@@ -1000,7 +1054,7 @@ def test_leaderboards_contributions_and_map_empty_states(spoilers):
     for path, daily, team in (("/leaderboards", 1931, 1931), (f"/days/{historical}/leaderboards", 500, 591)):
         page = guest.get(path)
         assert page.status_code == 200
-        assert all(heading in page.data for heading in (b"Daily individual", b"Daily team", b"Total individual"))
+        assert all(heading in page.data for heading in (b"Daily individual", b"Daily team", b"Total individual", b"Total team"))
         assert f'{daily:,}</a>'.encode() in page.data
         team_points(page, "Red", team)
         assert b"2,900</summary>" in page.data  # 1931 + 500 + 469, each floored on its own day.
@@ -1181,7 +1235,7 @@ def test_custom_display_name_survives_import_and_reconnect(spoilers, profiles):
     for name in ("   ", "x" * 41, "Bad\u200bName", "organizer", "Admin"):
         assert save(name).status_code == 400
     board = guest.get("/").data
-    assert re.search(rb"<li>\s*Daily Runner", board)
+    assert re.search(rb"<li>\s*<span>\s*Daily Runner", board)
     assert re.search(rb'<dd class="highlight-detail">\s*Daily Runner', board)
     assert re.search(rb"<td>\s*Daily Runner", guest.get("/leaderboards").data)
 

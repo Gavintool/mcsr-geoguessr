@@ -5,6 +5,7 @@ import random
 import re
 import secrets
 from datetime import date, datetime, timedelta, timezone
+from itertools import groupby
 from pathlib import Path
 from threading import Lock
 from time import monotonic, time
@@ -35,8 +36,8 @@ from .models import (
 from .scoring import dilute, format_distance, round_highlights
 from .seed import seed_demo
 from .store import (
-    board, import_day, past_challenges, player_flags, reset_challenge, reveal_board, total_standings,
-    update_linked_identity, wipe_progress,
+    assign_team, board, import_day, past_challenges, player_flags, reset_challenge, reveal_board,
+    team_standings, total_standings, update_linked_identity, wipe_progress,
 )
 
 
@@ -278,7 +279,8 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                 rankings_lock.release()
         with Session(engine) as db:
             entry = db.get(Day, current_day)
-            teams, rankings = board(db, current_day)
+            archived = current_day < board_today
+            teams, rankings = board(db, current_day, archived=archived)
             viewer = connected_user(db)
             organizer = session_is_admin(db)
             requested_player = request.args.get("player")
@@ -309,7 +311,8 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                 for detail, player in details if detail.guess_lat is not None and detail.guess_lng is not None
             )
             return render_template(
-                "public.html", day=current_day, entry=entry, teams=teams, podium=podium,
+                "public.html", day=current_day, entry=entry, teams=teams, podium=podium, archived=archived,
+                team_totals={row.name: row.points for row in team_standings(db, current_day)},
                 viewer=viewer, organizer=organizer, flags_by_player=player_flags(db),
                 locations=locations, pins=pins, details=details, selected=selected,
                 round_index=round_index, best_score=best_score, closest=closest,
@@ -319,23 +322,37 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     @app.get("/leaderboards")
     @app.get("/days/<day>/leaderboards")
     def leaderboards(day=None):
+        board_today = today()
         try:
-            current_day = today() if day is None else iso_day(day)
+            current_day = board_today if day is None else iso_day(day)
         except ValueError:
             abort(404)
         with Session(engine) as db:
-            teams, rankings = board(db, current_day)
+            archived = current_day < board_today
+            teams, rankings = board(db, current_day, archived=archived)
             return render_template(
                 "leaderboards.html", day=current_day, teams=teams, rankings=rankings,
-                totals=total_standings(db), flags_by_player=player_flags(db),
+                team_totals=team_standings(db, current_day), totals=total_standings(db),
+                archived=archived, flags_by_player=player_flags(db),
                 viewer=connected_user(db), organizer=session_is_admin(db),
             )
 
     @app.get("/archive")
     def archive():
+        month = request.args.get("month", "")
+        if month:
+            try:
+                iso_day(f"{month}-01")
+            except ValueError:
+                abort(404)
         with Session(engine) as db:
+            months = {
+                key: list(rows) for key, rows in groupby(
+                    past_challenges(db, today()), key=lambda row: row.date.isoformat()[:7],
+                )
+            }
             return render_template(
-                "archive.html", challenges=past_challenges(db, today()),
+                "archive.html", months=months, month=month,
                 viewer=connected_user(db), organizer=session_is_admin(db),
             )
 
@@ -730,7 +747,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                     teams = db.scalars(select(Team)).all()
                     if teams:
                         team = random.choice(teams)
-                        db.add(Membership(player_id=user.geoguessr_user_id, team_id=team.id))
+                        assign_team(db, user.geoguessr_user_id, team.id, today())
                     else:
                         flash("Access granted. Create a team first to assign this user.")
                         return redirect(url_for("admin"), code=303)
@@ -816,14 +833,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                 abort(404, "Player not found.")
             if team_id is not None and not db.get(Team, team_id):
                 abort(404, "Team not found.")
-            membership = db.get(Membership, player_id)
-            if team_id is None:
-                if membership:
-                    db.delete(membership)
-            elif membership:
-                membership.team_id = team_id
-            else:
-                db.add(Membership(player_id=player_id, team_id=team_id))
+            assign_team(db, player_id, team_id, today())
         flash("Team assignment saved.")
         return redirect(url_for("admin"), code=303)
 
