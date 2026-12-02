@@ -27,6 +27,7 @@
           <button class="text-button" type="button" data-appearance="dark" aria-pressed="false">Dark</button>
         </div>
         {% if account.state == "connected" %}
+          <p><a href="{{ url_for('profile', _anchor='minecraft-account') }}">Minecraft account</a></p>
           {% if on_board and viewer and viewer.status != "approved" and not organizer %}
             <p><a href="{{ url_for('request_access') }}">{{ "Access requested" if viewer.status == "pending" else "Access denied" }}</a></p>
           {% endif %}

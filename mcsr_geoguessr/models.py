@@ -2,7 +2,7 @@ from contextlib import contextmanager
 from datetime import date
 
 from sqlalchemy import (
-    Boolean, CheckConstraint, Date, ForeignKey, ForeignKeyConstraint, LargeBinary, String, Text,
+    BigInteger, Boolean, CheckConstraint, Date, ForeignKey, ForeignKeyConstraint, LargeBinary, String, Text,
     false, inspect, text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
@@ -144,6 +144,53 @@ class Result(Base):
     player_id: Mapped[str] = mapped_column(ForeignKey("players.user_id"), primary_key=True)
     total_score: Mapped[int]
     placement: Mapped[int]
+
+
+class MinecraftChallenge(Base):
+    __tablename__ = "minecraft_challenges"
+
+    day: Mapped[date] = mapped_column(ForeignKey("days.date"), primary_key=True)
+    overworld: Mapped[int] = mapped_column(BigInteger)
+    nether: Mapped[int | None] = mapped_column(BigInteger)
+    end: Mapped[int | None] = mapped_column(BigInteger)
+    rng: Mapped[int | None] = mapped_column(BigInteger)
+    match_id: Mapped[int | None] = mapped_column(BigInteger)
+    revision: Mapped[str] = mapped_column(String(32))
+
+
+class MinecraftResult(Base):
+    __tablename__ = "minecraft_results"
+    __table_args__ = (CheckConstraint("time_ms > 0", name="minecraft_time_positive"),)
+
+    day: Mapped[date] = mapped_column(ForeignKey("minecraft_challenges.day"), primary_key=True)
+    player_id: Mapped[str] = mapped_column(ForeignKey("players.user_id"), primary_key=True)
+    time_ms: Mapped[int]
+
+
+class MinecraftAccount(Base):
+    __tablename__ = "minecraft_accounts"
+
+    player_id: Mapped[str] = mapped_column(ForeignKey("players.user_id"), primary_key=True)
+    uuid: Mapped[str] = mapped_column(String(32), unique=True)
+    username: Mapped[str] = mapped_column(String(16))
+
+
+class MinecraftMatchReview(Base):
+    __tablename__ = "minecraft_match_reviews"
+
+    day: Mapped[date] = mapped_column(ForeignKey("minecraft_challenges.day"), primary_key=True)
+    match_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    matches_seed: Mapped[bool]
+
+
+class MinecraftAttempt(Base):
+    __tablename__ = "minecraft_attempts"
+    __table_args__ = (CheckConstraint("time_ms > 0", name="minecraft_attempt_time_positive"),)
+
+    day: Mapped[date] = mapped_column(ForeignKey("minecraft_challenges.day"), primary_key=True)
+    player_id: Mapped[str] = mapped_column(ForeignKey("minecraft_accounts.player_id"), primary_key=True)
+    match_id: Mapped[int] = mapped_column(BigInteger)
+    time_ms: Mapped[int | None]
 
 
 class DayLocation(Base):

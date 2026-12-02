@@ -9,6 +9,7 @@ from itertools import groupby
 from pathlib import Path
 from threading import Lock
 from time import monotonic, time
+from urllib.parse import urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
@@ -29,15 +30,20 @@ from .daily_service import update_daily
 from .flags import FLAGS, PRONOUN_LIMIT, PRONOUN_PRESETS, parse_preferences
 from .geoguessr import BASE, DEFAULT_MAP_ID, GeoGuessr, ImportError as RankingsError
 from .geoguessr import fetch_profile, parse_challenge, parse_map_id, parse_profile
-from .models import (
-    Base, ConnectVerification, Day, Membership, Player, PlayerAvatar, PlayerFlag, Team, User,
-    migrate_players, migrate_users, write_session,
+from .minecraft import (
+    AUTH_URL, GAPCHECK_URL, SEED_FIELDS, format_time, parse_seeds, recent_ranked_seed, redeem_minecraft_code,
 )
-from .scoring import dilute, format_distance, round_highlights
+from .models import (
+    Base, ConnectVerification, Day, Membership, MinecraftAccount, MinecraftAttempt, MinecraftChallenge,
+    Player, PlayerAvatar, PlayerFlag, Team, User, migrate_players, migrate_users, write_session,
+)
+from .ranked_games import first_daily_attempt, validate_review_match
+from .scoring import MINECRAFT_MAX_POINTS, dilute, format_distance, round_highlights
 from .seed import seed_demo
 from .store import (
-    assign_team, board, import_day, past_challenges, player_flags, reset_challenge, reveal_board,
-    team_standings, total_standings, update_linked_identity, wipe_progress,
+    assign_team, board, import_day, link_minecraft, minecraft_reviews, past_challenges, player_flags,
+    reset_challenge, reveal_board, review_minecraft_match, save_minecraft_seed, team_standings,
+    total_standings, update_linked_identity, wipe_progress,
 )
 
 
@@ -134,6 +140,10 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     zone = ZoneInfo(os.getenv("DAY_TIMEZONE") or "America/New_York")
     url = database_url()
     sqlite = url.drivername == "sqlite"
+    seed_enabled = flag("SEED_DEMO", sqlite)
+    auto_seed = flag("MCSR_AUTO_SEED", not seed_enabled)
+    minecraft_lock = Lock()
+    seed_retry = (None, 0)
     app.config.update(
         SECRET_KEY=os.getenv("SECRET_KEY") or (
             hmac.digest(admin_key.encode(), b"mcsr-session-v1", hashlib.sha256)
@@ -182,6 +192,38 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     def today():
         return datetime.now(zone).date()
 
+    def day_bounds(day):
+        midnight = datetime.min.time()
+        return (int(datetime.combine(day, midnight, zone).timestamp()),
+                int(datetime.combine(day + timedelta(days=1), midnight, zone).timestamp()))
+
+    def ensure_minecraft_seed(day):
+        nonlocal seed_retry
+        if not auto_seed or not minecraft_lock.acquire(blocking=False):
+            return
+        try:
+            retry_day, retry_at = seed_retry
+            if retry_day == day and monotonic() < retry_at:
+                return
+            with Session(engine) as db:
+                if db.get(MinecraftChallenge, day) is not None:
+                    return
+                excluded = set(db.scalars(select(MinecraftChallenge.match_id).where(
+                    MinecraftChallenge.match_id.is_not(None),
+                )))
+            found = recent_ranked_seed(datetime.now(timezone.utc), excluded)
+            if found is None:
+                seed_retry = (day, monotonic() + 600)
+                return
+            match_id, seeds = found
+            with write_session(engine) as db:
+                if today() == day and db.get(MinecraftChallenge, day) is None:
+                    used = select(MinecraftChallenge).where(MinecraftChallenge.match_id == match_id).exists()
+                    if not db.scalar(select(used)):
+                        save_minecraft_seed(db, day, seeds, match_id)
+        finally:
+            minecraft_lock.release()
+
     def create_today_challenge():
         if not cookie:
             raise RankingsError("The GeoGuessr cookie is not configured.")
@@ -218,7 +260,6 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
 
     app.extensions["update_daily"] = daily
 
-    seed_enabled = flag("SEED_DEMO", sqlite)
     try:
         with write_session(engine) as db:
             Base.metadata.create_all(db.connection())
@@ -254,6 +295,9 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     def account_is_admin(user):
         return user is not None and (user.is_admin or user.geoguessr_user_id == organizer_id)
 
+    def can_play_minecraft(user):
+        return user is not None and (user.status == "approved" or account_is_admin(user))
+
     def session_is_admin(db):
         # Emergency key login has no verified GeoGuessr account.
         if session.get("admin") and not session.get("geoguessr_verified"):
@@ -268,6 +312,8 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             current_day = board_today if day is None else iso_day(day)
         except ValueError:
             abort(404)
+        if current_day == board_today:
+            ensure_minecraft_seed(current_day)
         if (
             current_day == board_today and can_refresh and rankings_lock.acquire(blocking=False)
         ):
@@ -283,20 +329,25 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             teams, rankings = board(db, current_day, archived=archived)
             viewer = connected_user(db)
             organizer = session_is_admin(db)
+            can_play = can_play_minecraft(viewer)
+            minecraft_account = db.get(MinecraftAccount, viewer.geoguessr_user_id) if can_play else None
+            minecraft_attempt = (db.get(MinecraftAttempt, (current_day, minecraft_account.player_id))
+                                 if minecraft_account is not None else None)
             requested_player = request.args.get("player")
-            selected = next((row for row in rankings if row.Player.user_id == requested_player), None)
+            geo_rankings = [row for row in rankings if row.score.geo_raw is not None]
+            selected = next((row for row in geo_rankings if row.player.user_id == requested_player), None)
             round_index = request.args.get("round", type=int)
             if round_index is not None and not 1 <= round_index < 2**31:
                 abort(404)
             locations, rounds = reveal_board(db, current_day, viewer, organizer)
             closest, hardest = round_highlights(locations or (), rounds)
-            best_score = max(rankings, key=lambda row: row.Result.total_score, default=None)
-            podium = [team for team in teams if any(result is not None for _, result in team[2])][:3]
+            best_score = max(geo_rankings, key=lambda row: (row.score.geo_raw, -row.score.geo_placement), default=None)
+            podium = [team for team in teams if any(score.played for _, score in team[2])][:3]
             details = []
             if selected or round_index is not None:
                 details = [
                     (detail, player) for detail, player in rounds
-                    if (selected is None or player.user_id == selected.Player.user_id)
+                    if (selected is None or player.user_id == selected.player.user_id)
                     and (round_index is None or detail.round_index == round_index)
                 ]
             official = [point for point in locations or ()
@@ -314,10 +365,60 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                 "public.html", day=current_day, entry=entry, teams=teams, podium=podium, archived=archived,
                 team_totals={row.name: row.points for row in team_standings(db, current_day)},
                 viewer=viewer, organizer=organizer, flags_by_player=player_flags(db),
+                is_today=current_day == board_today,
+                minecraft=db.get(MinecraftChallenge, current_day) if current_day <= board_today else None,
+                can_submit=can_play, minecraft_account=minecraft_account, minecraft_attempt=minecraft_attempt,
                 locations=locations, pins=pins, details=details, selected=selected,
                 round_index=round_index, best_score=best_score, closest=closest,
                 hardest=hardest, format_distance=format_distance,
             )
+
+    @app.post("/days/<day>/minecraft/result")
+    def fetch_minecraft_game(day):
+        require_csrf()
+        try:
+            current_day = iso_day(day)
+        except ValueError:
+            abort(404)
+        try:
+            with Session(engine) as db:
+                viewer = connected_user(db)
+                if not can_play_minecraft(viewer):
+                    abort(403, "Approved player access required.")
+                if current_day > today():
+                    raise ValueError("Minecraft games can be fetched from the challenge date onward.")
+                player_id = viewer.geoguessr_user_id
+                account = db.get(MinecraftAccount, player_id)
+                if account is None:
+                    raise ValueError("Link your Minecraft account in Profile before fetching a game.")
+                if db.get(MinecraftAttempt, (current_day, player_id)) is not None:
+                    raise ValueError("Your first Minecraft attempt is already saved.")
+                challenge = db.get(MinecraftChallenge, current_day)
+                if challenge is None or challenge.revision != request.form.get("revision"):
+                    raise ValueError("Reload the board to fetch a game for the current Minecraft seed.")
+                uuid, revision = account.uuid, challenge.revision
+                seeds = {name: getattr(challenge, name) for name, _ in SEED_FIELDS}
+                seeds = {name: seeds["overworld"] if seed is None else seed for name, seed in seeds.items()}
+                reviews = minecraft_reviews(db, current_day)
+            attempt = first_daily_attempt(uuid, *day_bounds(current_day), seeds, reviews)
+            with write_session(engine) as db:
+                viewer = connected_user(db)
+                if not can_play_minecraft(viewer) or viewer.geoguessr_user_id != player_id:
+                    abort(403, "Approved player access required.")
+                if db.get(MinecraftAttempt, (current_day, player_id)) is not None:
+                    raise ValueError("Your first Minecraft attempt is already saved.")
+                challenge = db.get(MinecraftChallenge, current_day)
+                if (challenge is None or challenge.revision != revision
+                        or minecraft_reviews(db, current_day) != reviews):
+                    raise ValueError("The daily challenge changed during fetch. Try again from the board.")
+                db.add(MinecraftAttempt(
+                    day=current_day, player_id=player_id, match_id=attempt.match_id, time_ms=attempt.time_ms,
+                ))
+            flash("Your first Minecraft attempt is saved." if attempt.time_ms is not None
+                  else "Your first Minecraft attempt is saved as Did not finish.")
+        except ValueError as error:
+            flash(str(error))
+        return redirect(url_for("public", day=day), code=303)
 
     @app.get("/leaderboards")
     @app.get("/days/<day>/leaderboards")
@@ -327,12 +428,15 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             current_day = board_today if day is None else iso_day(day)
         except ValueError:
             abort(404)
+        if current_day == board_today:
+            ensure_minecraft_seed(current_day)
         with Session(engine) as db:
             archived = current_day < board_today
             teams, rankings = board(db, current_day, archived=archived)
             return render_template(
                 "leaderboards.html", day=current_day, teams=teams, rankings=rankings,
                 team_totals=team_standings(db, current_day), totals=total_standings(db),
+                has_minecraft=current_day <= board_today and db.get(MinecraftChallenge, current_day) is not None,
                 archived=archived, flags_by_player=player_flags(db),
                 viewer=connected_user(db), organizer=session_is_admin(db),
             )
@@ -424,6 +528,40 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                 return redirect(url_for("connect"))
             return render_template("profile.html")
 
+    @app.post("/profile/minecraft/link")
+    def start_minecraft_link():
+        require_csrf()
+        with Session(engine) as db:
+            viewer = connected_user(db)
+            if viewer is None:
+                abort(403)
+            state = secrets.token_urlsafe(32)
+            session["minecraft_link"] = (state, viewer.geoguessr_user_id, int(time()) + CONNECT_SECONDS)
+        callback = url_for("finish_minecraft_link", _external=True,
+                           _scheme="https" if app.config["SESSION_COOKIE_SECURE"] else None)
+        return redirect(f"{AUTH_URL}/auth?{urlencode({'redirect': callback, 'state': state})}", code=303)
+
+    @app.get("/profile/minecraft/callback")
+    def finish_minecraft_link():
+        state, player_id, expires = session.get("minecraft_link", (None, None, 0))
+        if state is None or expires <= time() or not matches(request.args.get("state"), state):
+            abort(403, "Start Minecraft verification again from your profile.")
+        session.pop("minecraft_link")
+        with Session(engine) as db:
+            viewer = connected_user(db)
+            if viewer is None or viewer.geoguessr_user_id != player_id:
+                abort(403)
+        try:
+            origin = urlsplit(request.url_root)
+            scheme = "https" if app.config["SESSION_COOKIE_SECURE"] else origin.scheme
+            uuid, username = redeem_minecraft_code(request.args.get("code", ""), f"{scheme}://{origin.netloc}")
+            with write_session(engine) as db:
+                link_minecraft(db, player_id, uuid, username)
+            flash(f"Minecraft account linked as {username}.")
+        except ValueError as error:
+            flash(str(error))
+        return redirect(url_for("profile"), code=303)
+
     @app.get("/avatars/<user_id>")
     def avatar_image(user_id):
         with Session(engine) as db:
@@ -441,9 +579,12 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     def protect_private_cache(response):
         if request.path.startswith("/admin") or (
             request.endpoint in {"public", "leaderboards", "archive", "profile", "connect", "verify_connect",
-                                 "request_access", "logout"}
+                                 "request_access", "logout", "fetch_minecraft_game", "start_minecraft_link",
+                                 "finish_minecraft_link"}
         ):
             response.headers["Cache-Control"] = "no-store"
+        if request.endpoint == "finish_minecraft_link":
+            response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
     def header_auth():
@@ -473,10 +614,13 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     @app.context_processor
     def form_helpers():
         return {"csrf_token": csrf_token, "dilute": dilute, "flag_registry": FLAGS,
+                "seed_fields": SEED_FIELDS, "format_time": format_time, "gapcheck_url": GAPCHECK_URL,
+                "minecraft_max_points": MINECRAFT_MAX_POINTS,
                 "pronoun_limit": PRONOUN_LIMIT, "avatar_upload_limit_mib": AVATAR_UPLOAD_LIMIT_MIB}
 
     @app.context_processor
     def account_context():
+        linked_minecraft = None
         with Session(engine) as db:
             user = connected_user(db)
             if user is not None:
@@ -492,13 +636,15 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                     avatar=player_avatar(player, upload_hash),
                     organizer=account_is_admin(user), chosen=chosen, presets=PRONOUN_PRESETS,
                 )
+                if request.endpoint == "profile":
+                    linked_minecraft = db.get(MinecraftAccount, player.user_id)
             elif session.get("admin") and not session.get("geoguessr_verified"):
                 account = AccountView(
                     state="organizer-only", avatar=account_avatar("Organizer"), organizer=True,
                 )
             else:
                 account = AccountView(state="guest")
-        return {"account": account}
+        return {"account": account, "linked_minecraft": linked_minecraft}
 
     @app.route("/signup", methods=["GET", "POST"])
     @app.route("/login", methods=["GET", "POST"])
@@ -631,6 +777,11 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             }
             if logged_in:
                 day = today()
+                tomorrow = day + timedelta(days=1)
+                try:
+                    seed_day = max(day, iso_day(request.args.get("seed_day", "")))
+                except ValueError:
+                    seed_day = tomorrow
                 reset_date = request.args.get("reset_day")
                 try:
                     reset_target = iso_day(reset_date) if reset_date else None
@@ -638,6 +789,9 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                     reset_target = None
                 context.update(
                     day=day,
+                    tomorrow=tomorrow, seed_day=seed_day,
+                    minecraft=db.get(MinecraftChallenge, seed_day),
+                    auto_seed=auto_seed,
                     reset_target=reset_target,
                     entry=db.get(Day, day),
                     daily_error=daily_error.get(day),
@@ -702,7 +856,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             daily_error.pop(day, None)
 
         if reset:
-            flash(f"Reset {day.isoformat()}. The saved challenge link and rankings have been cleared.")
+            flash(f"Reset {day.isoformat()}. The saved challenge link, rankings, and Minecraft seed have been cleared.")
         else:
             flash(f"There was nothing to reset for {day.isoformat()}.")
         return redirect(url_for("admin"), code=303)
@@ -722,7 +876,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             daily_error.clear()
 
         if wiped:
-            flash("All saved challenge links, rankings, and round data were cleared.")
+            flash("All saved challenge links, rankings, round data, and Minecraft seeds were cleared.")
         else:
             flash("There was no challenge progress to wipe.")
         return redirect(url_for("admin"), code=303)
@@ -798,6 +952,57 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             flash(f"Rankings refreshed for {day.isoformat()}." if rankings else
                   f"Challenge saved for {day.isoformat()}. GeoGuessr returned no rankings.")
         except (ValueError, RankingsError) as error:
+            flash(str(error))
+        return redirect(url_for("admin"), code=303)
+
+    @app.post("/admin/minecraft")
+    def manage_minecraft_seed():
+        require_admin()
+        day = None
+        try:
+            day = iso_day(request.form.get("day", ""))
+        except ValueError:
+            flash("Enter a date in YYYY-MM-DD format.")
+        if day is not None:
+            try:
+                seeds = parse_seeds(request.form)
+                with write_session(engine) as db:
+                    if day < today():
+                        raise ValueError("Choose today or a future date for the Minecraft seed.")
+                    save_minecraft_seed(db, day, seeds)
+                flash(f"Minecraft seed saved for {day.isoformat()}.")
+            except ValueError as error:
+                flash(str(error))
+        return redirect(url_for("admin", seed_day=day, _anchor="minecraft-seed"), code=303)
+
+    @app.post("/admin/minecraft/match")
+    def review_ranked_match():
+        require_admin()
+        try:
+            try:
+                day = iso_day(request.form.get("day", ""))
+            except ValueError:
+                raise ValueError("Enter a challenge date in YYYY-MM-DD format.") from None
+            match = request.form.get("match_id", "").strip()
+            decision = request.form.get("decision")
+            if not re.fullmatch(r"[0-9]{1,19}", match) or not 0 < int(match) < 2**63:
+                raise ValueError("Enter a valid Ranked match ID.")
+            if decision not in {"daily", "different"}:
+                raise ValueError("Choose whether the game used the daily seed.")
+            with Session(engine) as db:
+                challenge = db.get(MinecraftChallenge, day)
+                if day > today() or challenge is None:
+                    raise ValueError("Choose a published Minecraft challenge date.")
+                revision = challenge.revision
+            match_id = int(match)
+            validate_review_match(match_id, *day_bounds(day))
+            with write_session(engine) as db:
+                challenge = db.get(MinecraftChallenge, day)
+                if challenge is None or challenge.revision != revision:
+                    raise ValueError("The Minecraft seed changed during review. Check the match again.")
+                review_minecraft_match(db, day, match_id, decision == "daily")
+            flash(f"Seed review saved for Ranked match #{match_id}.")
+        except ValueError as error:
             flash(str(error))
         return redirect(url_for("admin"), code=303)
 

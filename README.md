@@ -1,6 +1,6 @@
 # MCSR × GeoGuessr
 
-A daily GeoGuessr scoreboard for the Minecraft speedrunning community. Follow team totals as they build across challenges, or open the archive to review a specific day.
+A daily GeoGuessr and Minecraft speedrunning scoreboard. Play the map and the Minecraft seed, follow individual and team totals, or open the archive to review a specific day.
 
 ## Local setup
 
@@ -14,14 +14,14 @@ cp .env.example .env
 flask --app mcsr_geoguessr.app run
 ```
 
-Open [Today](http://127.0.0.1:5000/) or use `/days/YYYY-MM-DD` for a particular date. An empty SQLite database gets a demo day with example teams and scores. The demo challenge URL is illustrative. The demo day stays on the date the database was seeded.
+Open [Today](http://localhost:5000/) or use `/days/YYYY-MM-DD` for a particular date. An empty SQLite database gets a demo day with example teams and scores. The demo challenge URL is illustrative. The demo day stays on the date the database was seeded.
 
 ## Read the results
 
-- **Daily board** ranks teams by daily score and shows each team’s running total beside it. Expand a team in **Team rankings** to see each member’s contribution.
+- **Daily board** ranks teams by combined daily score and shows each team’s running total beside it. Expand a team in **Team rankings** to see each member’s contribution.
 - **Best score** shows the highest raw individual GeoGuessr total. **Best guess** shows the closest recorded guess to an official location. **Hardest round** shows the round with the lowest average raw score and the number of scores included.
-- **Archive** groups saved challenges by month and shows the top team and player count for each day. Select a month to narrow the list. Open a challenge for its saved board or choose **View** in the **Scores** column for its daily standings.
-- **Leaderboards** shows daily team and individual scores, cumulative team standings, and all-time individual standings. Expand a team under **Total team** to see the daily points and running subtotal for each date. On dated boards, team totals run through the selected date. Open a player’s daily score for their round breakdown.
+- **Archive** groups saved GeoGuessr challenges and Minecraft seeds by month and counts each player once per day. Select a month to narrow the list. Open a challenge for its saved board or choose **View** in the **Scores** column for its daily standings.
+- **Leaderboards** shows combined daily team and individual points, cumulative team standings, and all-time individual standings. **Minecraft times** ranks finishers by in-game time and lists attempts that did not finish. Expand a team under **Total team** to see daily points and running subtotals. On dated boards, team totals run through the selected date. Open a GeoGuessr score for its round breakdown.
 
 Best Guess, Hardest Round, and the round breakdowns become visible after you have a result for that date. Organizers can see them for any date. Map pins appear when GeoGuessr supplies coordinates.
 
@@ -35,13 +35,13 @@ New players enter the organizer’s review queue. The request-access page shows 
 
 The organizer connects with the configured GeoGuessr account. The default user ID is `64804d254d58427977b51bf1`. Once verified, open **Organizer** in the top navigation or visit `/admin`. In **Settings**, an admin can grant or remove admin access for other connected accounts. The configured organizer cannot be removed. Denying challenge access also removes admin access. If `ADMIN_KEY` is configured, expand **Emergency organizer login** on `/admin`. HTTP clients can also use `X-Admin-Key` or `Authorization: Bearer …` with that key. [Default organizer’s GeoGuessr profile](https://www.geoguessr.com/user/64804d254d58427977b51bf1)
 
-Approved players and organizers can play the challenge in a new tab. Connected players can open their avatar menu or visit `/profile` to change their display name, photo, pronouns, and flags. Pronouns and flags appear alongside player names in standings and team contributions.
+Approved players and organizers can choose **Play GeoGuessr** to open the challenge in a new tab. Connected players can open their avatar menu or visit `/profile` to change their display name, photo, pronouns, and flags. Pronouns and flags appear alongside player names in standings and team contributions.
 
 **Grant** assigns an unassigned player to a randomly selected existing team. If there are no teams, the player is approved and stays unassigned. After a team exists, grant again or assign the player manually. Repeated approval keeps existing assignments, and denial revokes challenge access while preserving membership. Team changes take effect today. Earlier scores stay with the team credited on their challenge date.
 
 The site defaults to dark mode. Open **Account** or your avatar menu and choose **Light** or **Dark** to save your preference in that browser.
 
-## Daily challenge
+## Daily GeoGuessr challenge
 
 The default map is **A Rainbolt World** by **slashP**, ID `65c86935d327035509fd616f`. The default game has 10 rounds, 30 seconds per round, and no moving, panning, or zooming. [Official map](https://www.geoguessr.com/maps/65c86935d327035509fd616f)
 
@@ -56,14 +56,26 @@ In **Organizer**, use **Create today’s challenge** if it’s missing or **Refr
 
 For an optional manual run, use `.venv/bin/python -m mcsr_geoguessr.daily`. It uses the same creation lock and refresh path. A saved token survives a failed rankings refresh, so a retry reuses it. Without a configured cookie the command prints a skip message and exits successfully. Other failures exit nonzero.
 
+## Daily Minecraft seed
+
+The first visit to today's board or leaderboards picks a random completed MCSR Ranked match from the last 14 days. The app gets the playable values from GapCheck's practice pool and checks the match type and date with the official MCSR Ranked API. A saved seed stays assigned to its date. [GapCheck practice](https://gapcheck.gg/practice) · [MCSR Ranked API](https://docs.mcsrranked.com/)
+
+In **Organizer → Minecraft seed**, tomorrow is selected by default. Enter the Overworld seed and any separate Nether, End, or RNG seeds, then choose **Save Minecraft seed**. Blank optional fields use the Overworld seed. You can load another date or fill in today's seed if the automatic pick failed. A scheduled seed takes precedence and becomes visible to approved players on its challenge date. A match review or result locks the seed for that date.
+
+1. Open the account menu, choose **Minecraft account**, and select **Link Minecraft account**. Verify your Java account through Aristois. For local testing, open the site at `http://localhost:5000` so the verification service can return to your profile. [Aristois Minecraft verification](https://auth.aristois.net/)
+2. On the daily board, open **Minecraft seed**. Play one Any% Glitchless game in an MCSR Ranked private room with those set seed values. Use the Overworld value for any dimension or RNG setting that has no separate value. [MCSR Ranked private rooms](https://wiki.mcsrranked.com/gameplay/private_rooms)
+3. After the match ends, choose **Fetch game** on the board for the date you played. The site checks the match history for that date in `DAY_TIMEZONE` and saves the first matching attempt. A forfeit or unfinished game counts as a DNF and uses up the attempt. You can fetch from an archived board if needed.
+
+When the public services omit the set seed for a match, **Fetch game** shows the first unresolved match ID. Check the seed used in the room or replay. In **Organizer → Minecraft seed → Review a Ranked match seed**, enter the date and ID and choose **Daily seed** or **Different seed**. The player can then choose **Fetch game** again. The earlier match must be resolved before a later match can count. [MCSR Ranked API](https://docs.mcsrranked.com/) · [MCSR Ranked replays](https://wiki.mcsrranked.com/gameplay/replay_system)
+
 ## Reset challenge progress during beta
 
 Open **Organizer → Beta resets**.
 
-- **Reset day** clears the saved challenge link, rankings, and round data for one date. Select the date and check the confirmation box. You can also use **Reset day** from an Archive row to fill in that date.
-- **Wipe all challenge progress** clears saved challenge links, rankings, and round data for every date. This empties the archive and all-time standings. Type `WIPE PROGRESS` to confirm.
+- **Reset day** clears the saved GeoGuessr challenge, Minecraft seed, match reviews, and results for one date. Select the date and check the confirmation box. You can also use **Reset day** from an Archive row to fill in that date.
+- **Wipe all challenge progress** clears the challenges, seeds, match reviews, and results for every date. This empties the archive and all-time standings. Type `WIPE PROGRESS` to confirm.
 
-Both actions preserve connected accounts, profile settings, teams, and assignment history. Team and individual totals recalculate from the remaining results. GeoGuessr retains its original games. With daily creation configured, the next visit to today’s board can create a fresh challenge.
+Both actions preserve connected accounts, profile settings, teams, and assignment history. Team and individual totals recalculate from the remaining results. GeoGuessr retains its original games. With automatic setup enabled, the next visit to today's board can create a fresh GeoGuessr challenge and pick another Minecraft seed.
 
 ## Environment
 
@@ -76,6 +88,7 @@ Both actions preserve connected accounts, profile settings, teams, and assignmen
 | `GEOGUESSR_NCFA` | Value of the GeoGuessr `_ncfa` cookie. Keep it server-side. A missing value disables live creation and refresh. |
 | `DATABASE_URL` | Defaults to `sqlite:///./data/app.db`. Render supplies its Postgres connection string. |
 | `DAY_TIMEZONE` | IANA timezone used to determine today's date. Defaults to `America/New_York`. |
+| `MCSR_AUTO_SEED` | Enables automatic Minecraft seed selection. Defaults to true when demo seeding is off. Set to `false` for manual scheduling only. |
 | `GEOGUESSR_MAP_ID` | Defaults to `65c86935d327035509fd616f`. |
 | `GEOGUESSR_ROUNDS` | Defaults to `10`. |
 | `GEOGUESSR_TIME_LIMIT` | Seconds per round. Defaults to `30`. |
@@ -89,7 +102,9 @@ Organizer accepts HTTPS GeoGuessr challenge and results URLs. Refresh uses the u
 
 A successful refresh stores scores, placements, and available round details. It fills missing official locations as they become available. Replacing or resetting a challenge clears its saved results, round details, and locations. A failed import leaves the saved challenge and rankings intact, including a token saved by daily creation before its first import. Individual placement uses explicit API placements or the order of the API's highscores list. Unordered fixtures sort by descending score, then by case-folded display name and user ID.
 
-Each raw daily total is divided by ten and rounded down for the scoreboard. For example, 19,318 raw becomes 1,931 points. A team’s daily score adds the points of the players assigned to it on that challenge date. Its running total adds those daily scores. Total individual standings add each player’s daily points across stored dates. Unassigned players still appear in individual rankings. Among teams tied on daily points, teams with a result come first, then names sort alphabetically within each group.
+GeoGuessr points are the raw score divided by ten, rounded down. For example, 19,318 raw becomes 1,931 points, and a perfect default 10-round game earns 5,000. In Minecraft, finish time determines place. Points depend on place and the number of finishers. With three finishers, first earns 5,000, second earns 3,333, and third earns 1,666. Identical times share a place and its points. A DNF earns zero and stays out of the finisher count. Points update as more finishes are imported. Existing self-reported results remain marked as such and use the same placement scale until replaced by an imported attempt.
+
+Daily individual points add the two activities. A team’s daily score adds the points of players assigned to it on that date. Cumulative standings add daily scores, and unassigned players still appear in individual rankings. Among teams tied on daily points, teams with a result come first, then names sort alphabetically within each group.
 
 For dates before assignment history was introduced, the app uses the existing roster as its starting point. The app creates the history table at startup in SQLite and PostgreSQL.
 
@@ -103,10 +118,10 @@ The demo seeder passes its bundled fixture through the ranking parser and import
 .venv/bin/python -m pytest -q tests
 ```
 
-The tests use temporary SQLite databases, synthetic credentials, and mocked GeoGuessr responses. They cover daily refresh, access and spoiler visibility, team scoring, the archive, and reset permissions and rollback.
+The tests use temporary SQLite databases, synthetic credentials, and mocked HTTP. They cover daily refresh, access and spoiler visibility, Minecraft account linking, first-attempt import, seed review, combined scoring, the archive, and reset permissions and rollback.
 
 Startup creates tables and migrates existing SQLite and PostgreSQL databases, preserving account IDs, access status, and raw results. Players who previously signed in with email must verify their GeoGuessr profiles.
 
-`render.yaml` defines the `mcsr-geoguessr` web service and `mcsr-geoguessr-db` PostgreSQL database. The Blueprint has no hourly cron. Configure `GEOGUESSR_NCFA` on the web service for live challenge creation and rankings. Public boards and profile verification work without it. [Render Blueprint](render.yaml)
+`render.yaml` defines the `mcsr-geoguessr` web service and `mcsr-geoguessr-db` PostgreSQL database. The Blueprint has no hourly cron. Configure `GEOGUESSR_NCFA` on the web service for live challenge creation and rankings. Public boards, profile verification, and Minecraft seed selection work without that cookie. Minecraft linking, seed selection, and match fetch use public HTTPS services without API keys. [Render Blueprint](render.yaml)
 
 Keep the session signing key stable across deploys. If you run the web service without `ADMIN_KEY`, set a stable `SECRET_KEY` before players connect.

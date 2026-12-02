@@ -1,5 +1,5 @@
 {% extends "board_base.html" %}
-{% from "standings.html" import teams_table, daily_table, player_name, score_link with context %}
+{% from "standings.html" import teams_table, daily_table, player_name, contribution, minecraft_table with context %}
 {% block title %}Leaderboards · {{ label }}{% endblock %}
 {% block heading %}
   <div class="day-heading">
@@ -12,6 +12,7 @@
       <a href="#team-totals">Teams</a>
       <a href="#total-heading">Players</a>
       <a href="#daily-standings">Daily scores</a>
+      {% if has_minecraft %}<a href="#minecraft-standings">Minecraft times</a>{% endif %}
     </nav>
   </div>
 {% endblock %}
@@ -64,9 +65,9 @@
                 <details>
                   <summary aria-label="{{ row.player.display_name }}, {{ row.points }} points, daily scores">{{ "{:,}".format(row.points) }}</summary>
                   <ul class="contributions">
-                    {% for date, points in row.days %}
+                    {% for date, score in row.days %}
                       <li><time datetime="{{ date.isoformat() }}">{{ date.isoformat() }}</time>
-                        {{ score_link(row.player, date.isoformat(), points) }}</li>
+                        {{ contribution(row.player, date.isoformat(), score) }}</li>
                     {% endfor %}
                   </ul>
                 </details>
@@ -83,4 +84,5 @@
     {{ teams_table("Daily team") }}
     {{ daily_table("Daily individual") }}
   </div>
+  {% if has_minecraft %}{{ minecraft_table() }}{% endif %}
 {% endblock %}

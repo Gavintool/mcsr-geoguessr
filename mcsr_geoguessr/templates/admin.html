@@ -6,7 +6,7 @@
   <nav class="organizer-nav" aria-label="Organizer">
     <a href="{{ url_for('public') }}">Daily board</a>
     <a href="{{ url_for('archive') }}">Archive</a>
-    {% if logged_in %}<a href="#beta-resets">Beta resets</a>{% endif %}
+    {% if logged_in %}<a href="#minecraft-seed">Minecraft seed</a><a href="#beta-resets">Beta resets</a>{% endif %}
   </nav>
 {% endblock %}
 {% macro form_token() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
@@ -57,12 +57,67 @@
       </div>
     </section>
 
+    <section id="minecraft-seed" aria-labelledby="minecraft-seed-heading">
+      <h2 id="minecraft-seed-heading">Minecraft seed</h2>
+      {% if auto_seed %}<p class="note">Schedule a seed to override the random recent Ranked match.</p>{% endif %}
+      <form method="get" action="{{ url_for('admin', _anchor='minecraft-seed') }}" class="form-actions">
+        <div>
+          <label for="minecraft-day">Challenge date</label>
+          <input id="minecraft-day" name="seed_day" type="date" min="{{ day }}" value="{{ seed_day }}" required>
+        </div>
+        <button type="submit">Load date</button>
+        {% if seed_day != day %}<a href="{{ url_for('admin', seed_day=day, _anchor='minecraft-seed') }}">Today</a>{% endif %}
+        {% if seed_day != tomorrow %}<a href="{{ url_for('admin', seed_day=tomorrow, _anchor='minecraft-seed') }}">Tomorrow</a>{% endif %}
+      </form>
+      <form method="post" action="{{ url_for('manage_minecraft_seed') }}">
+        {{ form_token() }}
+        <input type="hidden" name="day" value="{{ seed_day }}">
+        <p class="note" id="minecraft-seed-note">Seed for <time datetime="{{ seed_day }}">{{ seed_day.strftime('%d %b %Y') }}</time>. Leave any other fields blank to use the Overworld seed.</p>
+        <div class="minecraft-seed-fields">
+          {% for name, label in seed_fields %}
+            {% set value = minecraft|attr(name) if minecraft else none %}
+            <div>
+              <label for="seed-{{ name }}">{{ label }} seed</label>
+              <input id="seed-{{ name }}" name="{{ name }}" type="text" value="{{ value if value is not none else '' }}" maxlength="20"{% if name == 'overworld' %} required{% endif %}>
+            </div>
+          {% endfor %}
+        </div>
+        <button type="submit">Save Minecraft seed</button>
+      </form>
+      <details class="reset-option" id="minecraft-match-review">
+        <summary>Review a Ranked match seed</summary>
+        <p class="note">Use this when Fetch game reports a match whose seed the site could not verify. Check the seed used in the private room before saving a decision.</p>
+        <form method="post" action="{{ url_for('review_ranked_match') }}">
+          {{ form_token() }}
+          <div class="minecraft-seed-fields">
+            <div>
+              <label for="review-match-day">Challenge date</label>
+              <input id="review-match-day" name="day" type="date" value="{{ day }}" max="{{ day }}" required>
+            </div>
+            <div>
+              <label for="review-match-id">Ranked match ID</label>
+              <input id="review-match-id" name="match_id" type="text" inputmode="numeric" maxlength="19" required>
+            </div>
+            <div>
+              <label for="review-match-seed">Seed used</label>
+              <select id="review-match-seed" name="decision" required>
+                <option value="">Choose</option>
+                <option value="daily">Daily seed</option>
+                <option value="different">Different seed</option>
+              </select>
+            </div>
+          </div>
+          <button type="submit">Save seed review</button>
+        </form>
+      </details>
+    </section>
+
     <section id="beta-resets" aria-labelledby="beta-resets-heading">
       <h2 id="beta-resets-heading">Beta resets</h2>
       <p class="note">Resets clear challenge progress on this site. Accounts, profiles, teams, and team assignments stay. GeoGuessr keeps its original games.</p>
       <details class="reset-option"{% if reset_target %} open{% endif %}>
         <summary>Reset day</summary>
-        <p class="note">Clear the challenge link, rankings, and round data for one date.</p>
+        <p class="note">Clear the saved GeoGuessr challenge, Minecraft seed, and results for one date.</p>
         <form method="post" action="{{ url_for('reset_day') }}">
           {{ form_token() }}
           <div class="row">
@@ -76,7 +131,7 @@
       </details>
       <details class="reset-option">
         <summary>Wipe all challenge progress</summary>
-        <p class="note">Clear every saved challenge link, ranking, and round result. This empties the archive and resets all-time standings. The daily schedule can create a fresh challenge for today.</p>
+        <p class="note">Clear all saved GeoGuessr challenges, Minecraft seeds, and results. This empties the archive and resets all-time standings.</p>
         <form method="post" action="{{ url_for('wipe_daily_progress') }}">
           {{ form_token() }}
           <div class="row">

@@ -4,6 +4,18 @@
 {% block page_class %}narrow{% endblock %}
 {% block heading %}<h1>Profile</h1><p class="subhead">{{ account.player.display_name }}</p>{% endblock %}
 {% block content %}
+  <section id="minecraft-account" aria-labelledby="minecraft-account-heading">
+    <h2 id="minecraft-account-heading">Minecraft account</h2>
+    {% if linked_minecraft %}
+      <p>Linked as <strong>{{ linked_minecraft.username }}</strong>.</p>
+    {% else %}
+      <p class="note">Verify your Minecraft account through Aristois to fetch your MCSR Ranked games.</p>
+      <form method="post" action="{{ url_for('start_minecraft_link') }}">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <button type="submit">Link Minecraft account</button>
+      </form>
+    {% endif %}
+  </section>
   <p class="note">Pronouns and flags are optional. Saved choices appear beside your name on the scoreboard.</p>
   {{ preferences(account, next_path=next_path|default(''), error=profile_error|default(none),
     submitted=submitted_profile|default(none)) }}

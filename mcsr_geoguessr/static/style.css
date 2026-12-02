@@ -591,6 +591,28 @@ summary { cursor: pointer; }
   text-decoration: none;
 }
 .challenge-action:hover { background: transparent; color: var(--accent); }
+.challenge-actions { display: flex; flex-wrap: wrap; gap: 0.55rem; }
+.minecraft-action { background: transparent; color: var(--accent); }
+.minecraft-action:hover { background: var(--accent); color: var(--paper); }
+.minecraft-panel {
+  padding: 1rem;
+  border: 1px solid var(--rule);
+  border-radius: 0.7rem;
+  background: var(--panel);
+}
+.minecraft-panel > :first-child { margin-top: 0; }
+.minecraft-panel > :last-child { margin-bottom: 0; }
+.minecraft-seeds, .minecraft-seed-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.65rem 1rem;
+}
+.minecraft-seed-fields { margin-bottom: 1rem; }
+.minecraft-seed-fields label { display: block; }
+.minecraft-seeds dt { color: var(--muted); font-size: 0.8rem; }
+.minecraft-seeds dd { margin: 0; overflow-wrap: anywhere; }
+.minecraft-time { margin-top: 1rem; }
+.activity-points { display: block; color: var(--muted); white-space: normal; }
 .board section { margin-bottom: 1.85rem; }
 .board .section-head { margin-bottom: 0.65rem; }
 

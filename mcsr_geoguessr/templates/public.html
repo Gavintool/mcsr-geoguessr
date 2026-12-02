@@ -11,8 +11,14 @@
         {% if entry and entry.number is not none %} · Day {{ entry.number }}{% endif %}
       </p>
     </div>
-    {% if entry and entry.challenge_url and (organizer or (viewer and viewer.status == "approved")) %}
-      <a class="challenge-action" href="{{ entry.challenge_url }}" target="_blank" rel="noopener">Play the challenge <span aria-hidden="true">↗</span><span class="offscreen"> (opens in a new tab)</span></a>
+    {% set play_geo = entry and entry.challenge_url and (organizer or (viewer and viewer.status == "approved")) %}
+    {% if play_geo or minecraft %}
+      <div class="challenge-actions">
+      {% if play_geo %}
+        <a class="challenge-action" href="{{ entry.challenge_url }}" target="_blank" rel="noopener">Play GeoGuessr <span aria-hidden="true">↗</span><span class="offscreen"> (opens in a new tab)</span></a>
+      {% endif %}
+      {% if minecraft %}<a class="challenge-action minecraft-action" href="#minecraft">Minecraft seed <span aria-hidden="true">↓</span></a>{% endif %}
+      </div>
     {% endif %}
   </div>
 {% endblock %}
@@ -44,12 +50,12 @@
         <div class="highlight highlight-score">
           <dt>Best score</dt>
           {% if best_score %}
-            {% set score = "{:,}".format(best_score.Result.total_score) %}
+            {% set score = "{:,}".format(best_score.score.geo_raw) %}
             <dd class="highlight-value">
               {% if locations is none %}{{ score }} <span>pts</span>
-              {% else %}<a href="{{ url_for('public', day=dated, player=best_score.Player.user_id) }}#locations">{{ score }} <span>pts</span></a>{% endif %}
+              {% else %}<a href="{{ url_for('public', day=dated, player=best_score.player.user_id) }}#locations">{{ score }} <span>pts</span></a>{% endif %}
             </dd>
-            <dd class="highlight-detail">{{ player_name(best_score.Player) }} · GeoGuessr total</dd>
+            <dd class="highlight-detail">{{ player_name(best_score.player) }} · GeoGuessr total</dd>
           {% else %}
             <dd class="highlight-detail">No scores yet.</dd>
           {% endif %}
@@ -82,6 +88,49 @@
     </section>
   </div>
 
+  {% if minecraft or is_today %}
+    <section id="minecraft" aria-labelledby="minecraft-heading">
+      <div class="section-head">
+        <h2 id="minecraft-heading">Minecraft seed</h2>
+        {% if minecraft %}<a class="section-link" href="{{ url_for('leaderboards', day=dated, _anchor='minecraft-standings') }}">Minecraft times →</a>{% endif %}
+      </div>
+      {% if not minecraft %}
+        <p class="note">No Minecraft seed is available today yet.</p>
+      {% elif organizer or can_submit %}
+        <div class="minecraft-panel">
+          {% if is_today %}<p class="note">Play one Any% game in an MCSR Ranked private room using the listed set seed.</p>{% endif %}
+          <dl class="minecraft-seeds">
+            {% for name, label in seed_fields %}
+              {% set seed = minecraft|attr(name) %}
+              {% if name == 'overworld' or minecraft.nether is not none or minecraft.end is not none or minecraft.rng is not none %}
+                <div><dt>{{ label }}</dt><dd><code>{{ minecraft.overworld if seed is none else seed }}</code></dd></div>
+              {% endif %}
+            {% endfor %}
+          </dl>
+          {% if minecraft.match_id %}
+            <a class="section-link" href="{{ gapcheck_url }}/m/{{ minecraft.match_id }}" target="_blank" rel="noopener">Source match ↗</a>
+          {% endif %}
+          {% if minecraft_attempt %}
+            <p class="note">First attempt saved from match #{{ minecraft_attempt.match_id }}.
+              {% if minecraft_attempt.time_ms is none %}Did not finish.{% else %}Finish time {{ format_time(minecraft_attempt.time_ms) }}.{% endif %}
+            </p>
+          {% elif minecraft_account %}
+            <form class="minecraft-time" method="post" action="{{ url_for('fetch_minecraft_game', day=day.isoformat()) }}">
+              <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="revision" value="{{ minecraft.revision }}">
+              <button type="submit">Fetch game</button>
+            </form>
+            <p class="note">Fetch after the match ends. Your first game on the daily seed counts, even if you did not finish.</p>
+          {% elif can_submit %}
+            <p><a href="{{ url_for('profile', _anchor='minecraft-account') }}">Link your Minecraft account</a> to fetch your game.</p>
+          {% endif %}
+        </div>
+      {% else %}
+        <p class="note"><a href="{{ url_for('request_access' if viewer else 'connect') }}">{{ 'Check your access' if viewer else 'Connect your account' }}</a> to get access to the seed.</p>
+      {% endif %}
+    </section>
+  {% endif %}
+
   <section aria-labelledby="map-heading" id="locations">
     <div class="section-head"><h2 id="map-heading">Round locations</h2></div>
     {% if locations is none %}
@@ -107,8 +156,8 @@
       {% if selected or round_index %}
         <div id="breakdown" class="breakdown">
           {% if selected %}
-            <h3>{{ player_name(selected.Player) }}</h3>
-            <p>{{ "{:,}".format(selected.Result.total_score) }} raw · {{ "{:,}".format(dilute(selected.Result.total_score)) }} points</p>
+            <h3>{{ player_name(selected.player) }}</h3>
+            <p>{{ "{:,}".format(selected.score.geo_raw) }} raw · {{ "{:,}".format(selected.score.geo_points) }} points</p>
           {% else %}
             <h3>Round {{ round_index }}</h3>
             {% if not pins|rejectattr('guess', 'defined')|list %}

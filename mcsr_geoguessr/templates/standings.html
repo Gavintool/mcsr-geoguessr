@@ -17,6 +17,23 @@
     aria-label="{{ player.display_name }}, {{ points }} points, round breakdown">{{ "{:,}".format(points) }}</a>
 {% endmacro %}
 
+{% macro contribution(player, route_day, score) %}
+  {% if score.minecraft_played %}
+    {% if score.geo_raw is not none %}
+      <span>{{ "{:,}".format(score.points) }}
+        <small class="activity-points">{{ score_link(player, route_day, score.geo_points) }} GeoGuessr ·
+          <a href="{{ url_for('leaderboards', day=route_day, _anchor='minecraft-standings') }}">{{ "{:,}".format(score.minecraft_points) }}</a> Minecraft</small>
+      </span>
+    {% else %}
+      <a href="{{ url_for('leaderboards', day=route_day, _anchor='minecraft-standings') }}" aria-label="{{ player.display_name }}, {{ score.points }} Minecraft points">{{ "{:,}".format(score.points) }}</a>
+    {% endif %}
+  {% elif score.played %}
+    {{ score_link(player, route_day, score.geo_points) }}
+  {% else %}
+    <span>0</span>
+  {% endif %}
+{% endmacro %}
+
 {% macro teams_table(heading, cumulative=none) %}
   {% set route_day = request.view_args.get('day') %}
   <section aria-labelledby="teams-heading">
@@ -38,9 +55,9 @@
               <details>
                 <summary>{{ name }}</summary>
                 <ul class="contributions">
-                  {% for player, result in members %}
+                  {% for player, score in members %}
                     <li><span>{{ player_name(player) }}</span>
-                      {% if result %}{{ score_link(player, route_day, dilute(result.total_score)) }}{% else %}<span>0</span>{% endif %}
+                      {{ contribution(player, route_day, score) }}
                     </li>
                   {% else %}
                     <li class="note">No members.</li>
@@ -48,7 +65,12 @@
                 </ul>
               </details>
             </td>
-            <td class="num">{{ "{:,}".format(points) }}<span class="meter" style="--share: {{ ((points * 100 / teams[0][1])|round(1)) if teams[0][1] else 0 }}%"></span></td>
+            <td class="num">{{ "{:,}".format(points) }}
+              {%- if members|selectattr('1.minecraft_played')|list -%}
+                <small class="activity-points">{{ "{:,}".format(members|sum(attribute='1.geo_points')) }} GeoGuessr · {{ "{:,}".format(members|sum(attribute='1.minecraft_points')) }} Minecraft</small>
+              {% endif -%}
+              <span class="meter" style="--share: {{ ((points * 100 / teams[0][1])|round(1)) if teams[0][1] else 0 }}%"></span>
+            </td>
             {% if cumulative is not none %}<td class="num total-points">{{ "{:,}".format(cumulative.get(name, 0)) }}</td>{% endif %}
           </tr>
         {% else %}
@@ -60,24 +82,52 @@
 {% endmacro %}
 
 {% macro daily_table(heading) %}
-  {% set peak = dilute(rankings|map(attribute='Result.total_score')|max) if rankings else 0 %}
+  {% set peak = rankings|map(attribute='score.points')|max if rankings else 0 %}
+  {% set combined = rankings|selectattr('score.minecraft_played')|list %}
   <section aria-labelledby="rankings-heading">
     <div class="section-head"><h2 id="rankings-heading">{{ heading }}</h2></div>
     <table aria-labelledby="rankings-heading">
       <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col">Team</th><th scope="col" class="num">Points</th></tr></thead>
       <tbody>
+        {% set rank = namespace(place=0) %}
         {% for row in rankings %}
-          {% set points = dilute(row.Result.total_score) %}
+          {% if combined and (loop.first or row.score.points != loop.previtem.score.points) %}{% set rank.place = loop.index %}{% endif %}
           <tr>
-            <td class="place">{{ row.Result.placement }}</td>
-            <td>{{ player_name(row.Player) }}</td>
-            <td{% if not row.Team %} class="unmapped"{% endif %}>{{ row.Team.name if row.Team else '—' }}</td>
-            <td class="num">{{ score_link(row.Player, request.view_args.get('day'), points) }}<span class="meter" style="--share: {{ ((points * 100 / peak)|round(1)) if peak else 0 }}%"></span></td>
+            <td class="place">{{ rank.place if combined else row.score.geo_placement }}</td>
+            <td>{{ player_name(row.player) }}</td>
+            <td{% if not row.team %} class="unmapped"{% endif %}>{{ row.team.name if row.team else '—' }}</td>
+            <td class="num">{{ contribution(row.player, request.view_args.get('day'), row.score) }}<span class="meter" style="--share: {{ ((row.score.points * 100 / peak)|round(1)) if peak else 0 }}%"></span></td>
           </tr>
         {% else %}
           <tr><td colspan="4" class="empty">No rankings yet.</td></tr>
         {% endfor %}
       </tbody>
     </table>
+  </section>
+{% endmacro %}
+
+{% macro minecraft_table() %}
+  {% set attempts = rankings|selectattr('score.minecraft_played')|list %}
+  {% set finishers = attempts|rejectattr('score.minecraft_place', 'none')|sort(attribute='score.minecraft_place,player.display_name,player.user_id') %}
+  {% set dnfs = attempts|selectattr('score.minecraft_place', 'none')|sort(attribute='player.display_name,player.user_id') %}
+  <section id="minecraft-standings" aria-labelledby="minecraft-standings-heading">
+    <div class="section-head"><h2 id="minecraft-standings-heading">Minecraft times</h2></div>
+    <table aria-labelledby="minecraft-standings-heading">
+      <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col">Team</th><th scope="col" class="num">Time</th><th scope="col" class="num">Points</th></tr></thead>
+      <tbody>
+        {% for row in finishers + dnfs %}
+          <tr>
+            <td class="place">{{ row.score.minecraft_place or '—' }}</td>
+            <td>{{ player_name(row.player) }}{% if row.score.minecraft_match is none %} <small class="muted">Self-reported</small>{% endif %}</td>
+            <td{% if not row.team %} class="unmapped"{% endif %}>{{ row.team.name if row.team else '—' }}</td>
+            <td class="num">{% if row.score.minecraft_ms is none %}<abbr title="Did not finish">DNF</abbr>{% else %}{{ format_time(row.score.minecraft_ms) }}{% endif %}</td>
+            <td class="num">{{ "{:,}".format(row.score.minecraft_points) }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5" class="empty">No Minecraft times yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="note">First place earns {{ "{:,}".format(minecraft_max_points) }} points. Other finishers earn points by place and field size. A DNF earns zero.</p>
   </section>
 {% endmacro %}

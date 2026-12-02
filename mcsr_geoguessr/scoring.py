@@ -3,12 +3,19 @@ from collections.abc import Iterable
 from math import asin, cos, radians, sin, sqrt
 
 
+MINECRAFT_MAX_POINTS = 5_000
+
+
 def dilute(score: int) -> int:
     return score // 10
 
 
 def team_day_score(member_scores: Iterable[int]) -> int:
     return sum(dilute(score) for score in member_scores)
+
+
+def minecraft_points(place: int, finishers: int) -> int:
+    return MINECRAFT_MAX_POINTS * (finishers - place + 1) // finishers
 
 
 def round_highlights(locations, rounds):

@@ -1,11 +1,15 @@
 from dataclasses import dataclass, field
 from datetime import date
+from secrets import token_hex
 
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import BigInteger, case, delete, func, literal, select, update
 from sqlalchemy.orm import aliased
 
-from .models import Day, DayLocation, Membership, Player, PlayerFlag, Result, ResultRound, Team, TeamAssignment
-from .scoring import dilute, team_day_score
+from .models import (
+    Day, DayLocation, Membership, MinecraftAccount, MinecraftAttempt, MinecraftChallenge,
+    MinecraftMatchReview, MinecraftResult, Player, PlayerFlag, Result, ResultRound, Team, TeamAssignment,
+)
+from .scoring import dilute, minecraft_points
 
 
 def clear_results(db, day=None):
@@ -21,7 +25,7 @@ def clear_results(db, day=None):
 def reset_challenge(db, day):
     entry = db.get(Day, day)
     had_challenge = entry is not None and bool(entry.challenge_url or entry.challenge_token)
-    deleted = clear_results(db, day)
+    deleted = clear_results(db, day) + clear_minecraft(db, day)
     if entry is not None:
         entry.challenge_url = None
         entry.challenge_token = None
@@ -29,13 +33,72 @@ def reset_challenge(db, day):
 
 
 def wipe_progress(db):
-    cleared = clear_results(db)
+    cleared = clear_results(db) + clear_minecraft(db)
     days = db.execute(
         update(Day)
         .where(Day.challenge_url.is_not(None) | Day.challenge_token.is_not(None))
         .values(challenge_url=None, challenge_token=None)
     ).rowcount
     return bool(cleared or days)
+
+
+def clear_minecraft(db, day=None):
+    cleared = 0
+    for model in (MinecraftAttempt, MinecraftMatchReview, MinecraftResult, MinecraftChallenge):
+        statement = delete(model)
+        if day is not None:
+            statement = statement.where(model.day == day)
+        cleared += db.execute(statement).rowcount
+    return cleared
+
+
+def save_minecraft_seed(db, day, seeds, match_id=None):
+    challenge = db.get(MinecraftChallenge, day)
+    if challenge is None:
+        if db.get(Day, day) is None:
+            db.add(Day(date=day))
+            db.flush()
+        db.add(MinecraftChallenge(day=day, revision=token_hex(16), match_id=match_id, **seeds))
+        return
+    if all(getattr(challenge, name) == value for name, value in seeds.items()):
+        return
+    played = select(MinecraftResult).where(MinecraftResult.day == day).exists()
+    attempted = select(MinecraftAttempt).where(MinecraftAttempt.day == day).exists()
+    reviewed = select(MinecraftMatchReview).where(MinecraftMatchReview.day == day).exists()
+    if db.scalar(select(played | attempted | reviewed)):
+        raise ValueError("This seed is locked because a match review or result has been saved.")
+    for name, value in seeds.items():
+        setattr(challenge, name, value)
+    challenge.revision = token_hex(16)
+    challenge.match_id = match_id
+
+
+def link_minecraft(db, player_id, uuid, username):
+    account = db.get(MinecraftAccount, player_id)
+    if account is not None:
+        if account.uuid != uuid:
+            raise ValueError("Your profile already has a different Minecraft account linked.")
+        account.username = username
+        return
+    if db.scalar(select(MinecraftAccount.player_id).where(MinecraftAccount.uuid == uuid)) is not None:
+        raise ValueError("This Minecraft account is already linked to another profile.")
+    db.add(MinecraftAccount(player_id=player_id, uuid=uuid, username=username))
+
+
+def minecraft_reviews(db, day):
+    return dict(db.execute(select(MinecraftMatchReview.match_id, MinecraftMatchReview.matches_seed)
+                           .where(MinecraftMatchReview.day == day)).all())
+
+
+def review_minecraft_match(db, day, match_id, matches_seed):
+    review = db.get(MinecraftMatchReview, (day, match_id))
+    if review is None:
+        db.add(MinecraftMatchReview(day=day, match_id=match_id, matches_seed=matches_seed))
+    elif review.matches_seed != matches_seed:
+        has_attempt = select(MinecraftAttempt).where(MinecraftAttempt.day == day).exists()
+        if db.scalar(select(has_attempt)):
+            raise ValueError("This seed review is locked because a Minecraft attempt has been saved.")
+        review.matches_seed = matches_seed
 
 
 @dataclass
@@ -48,17 +111,20 @@ class ArchivedChallenge:
 
 
 def past_challenges(db, today):
-    result_count = func.count(Result.player_id)
+    players = scored_players()
+    result_count = func.count(players.c.player_id)
     challenges = db.execute(
         select(Day.date, Day.title, Day.number, result_count.label("result_count"))
-        .outerjoin(Result, Result.day == Day.date)
+        .outerjoin(players, players.c.day == Day.date)
+        .outerjoin(MinecraftChallenge, MinecraftChallenge.day == Day.date)
         .where(Day.date < today)
-        .group_by(Day.date, Day.title, Day.number, Day.challenge_url, Day.challenge_token)
-        .having(Day.challenge_url.is_not(None) | Day.challenge_token.is_not(None) | (result_count > 0))
+        .group_by(Day.date, Day.title, Day.number, Day.challenge_url, Day.challenge_token, MinecraftChallenge.day)
+        .having(Day.challenge_url.is_not(None) | Day.challenge_token.is_not(None)
+                | MinecraftChallenge.day.is_not(None) | (result_count > 0))
         .order_by(Day.date.desc())
     ).all()
     leaders = {}
-    for (day, team_id, name), points in team_scores(db, Result.day < today).items():
+    for (day, team_id, name), points in team_scores(db, before=today).items():
         candidate = (-points, name.casefold(), team_id)
         if day not in leaders or candidate < leaders[day][0]:
             leaders[day] = (candidate, (name, points))
@@ -130,11 +196,45 @@ def import_day(db, day, challenge, rankings):
             item.guess_lat, item.guess_lng = detail.guess.lat, detail.guess.lng
 
 
+@dataclass(frozen=True)
+class DailyScore:
+    geo_raw: int | None
+    minecraft_ms: int | None
+    geo_placement: int | None
+    minecraft_place: int | None
+    minecraft_finishers: int | None
+    minecraft_played: bool
+    minecraft_match: int | None
+
+    @property
+    def played(self):
+        return self.geo_raw is not None or self.minecraft_played
+
+    @property
+    def geo_points(self):
+        return dilute(self.geo_raw) if self.geo_raw is not None else 0
+
+    @property
+    def minecraft_points(self):
+        return minecraft_points(self.minecraft_place, self.minecraft_finishers) if self.minecraft_place is not None else 0
+
+    @property
+    def points(self):
+        return self.geo_points + self.minecraft_points
+
+
+@dataclass(frozen=True)
+class DailyStanding:
+    player: Player
+    team: Team | None
+    score: DailyScore
+
+
 @dataclass
 class Standing:
     player: Player
     points: int = 0
-    days: list = field(default_factory=list)
+    days: list[tuple[date, DailyScore]] = field(default_factory=list)
 
 
 @dataclass
@@ -190,52 +290,91 @@ def with_team_on(statement, player_id, day):
     )
 
 
-def board(db, day, *, archived):
-    statement = (
-        select(Player, Team, Result).select_from(Player)
-        .outerjoin(Result, (Result.player_id == Player.user_id) & (Result.day == day))
+def scored_players():
+    return select(Result.day, Result.player_id).union(
+        select(MinecraftResult.day, MinecraftResult.player_id), select(MinecraftAttempt.day, MinecraftAttempt.player_id),
+    ).subquery()
+
+
+def minecraft_rankings():
+    has_attempt = select(MinecraftAttempt).where(
+        MinecraftAttempt.day == MinecraftResult.day, MinecraftAttempt.player_id == MinecraftResult.player_id,
+    ).exists()
+    attempts = select(MinecraftAttempt.day, MinecraftAttempt.player_id, MinecraftAttempt.time_ms,
+                      MinecraftAttempt.match_id).union_all(
+        select(MinecraftResult.day, MinecraftResult.player_id, MinecraftResult.time_ms, literal(None, BigInteger()))
+        .where(~has_attempt),
+    ).subquery()
+    place = func.rank().over(
+        partition_by=attempts.c.day, order_by=(case((attempts.c.time_ms.is_(None), 1), else_=0), attempts.c.time_ms),
     )
-    if archived:
-        statement = statement.where(Result.player_id.is_not(None))
+    finishers = func.count(attempts.c.time_ms).over(partition_by=attempts.c.day)
+    return select(attempts, case((attempts.c.time_ms.is_not(None), place)).label("place"),
+                  finishers.label("finishers")).subquery()
+
+
+def with_activity_scores(statement, player_id, day):
+    minecraft = minecraft_rankings()
+    return (
+        statement.add_columns(Result.total_score, minecraft.c.time_ms, Result.placement,
+                              minecraft.c.place, minecraft.c.finishers, minecraft.c.player_id.is_not(None),
+                              minecraft.c.match_id)
+        .outerjoin(Result, (Result.player_id == player_id) & (Result.day == day))
+        .outerjoin(minecraft, (minecraft.c.player_id == player_id) & (minecraft.c.day == day))
+    )
+
+
+def board(db, day, *, archived):
+    statement = with_activity_scores(select(Player, Team).select_from(Player), Player.user_id, day)
     members = db.execute(
         with_team_on(statement, Player.user_id, day)
         .order_by(Player.display_name, Player.user_id)
     ).all()
-    rankings = sorted(
-        (row for row in members if row.Result),
-        key=lambda row: (row.Result.placement, row.Player.user_id),
-    )
     contributions = {}
-    for player, team, result in members:
-        if team is not None:
-            contributions.setdefault(team.id, []).append((player, result))
+    rankings = []
+    for player, team, *values in members:
+        score = DailyScore(*values)
+        if score.played:
+            rankings.append(DailyStanding(player, team, score))
+        if team is not None and (not archived or score.played):
+            contributions.setdefault(team.id, []).append((player, score))
+    if any(row.score.minecraft_played for row in rankings):
+        rankings.sort(key=lambda row: (-row.score.points, row.player.display_name.casefold(), row.player.user_id))
+    else:
+        rankings.sort(key=lambda row: (row.score.geo_placement, row.player.user_id))
     teams = []
     for team in db.scalars(select(Team)):
         rows = contributions.get(team.id, ())
         if archived and not rows:
             continue
-        points = team_day_score(result.total_score for _, result in rows if result is not None)
+        points = sum(score.points for _, score in rows)
         teams.append((team.name, points, rows))
     teams.sort(key=lambda team: (
-        -team[1], not any(result is not None for _, result in team[2]), team[0].casefold(),
+        -team[1], not any(score.played for _, score in team[2]), team[0].casefold(),
     ))
     return teams, rankings
 
 
-def team_scores(db, date_filter):
-    statement = select(Result.day, Team.id, Team.name, Result.total_score).select_from(Result)
-    rows = db.execute(with_team_on(statement, Result.player_id, Result.day)
-                      .where(date_filter, Team.id.is_not(None)).order_by(Result.day))
+def team_scores(db, *, before=None, through=None):
+    players = scored_players()
+    statement = with_activity_scores(
+        select(players.c.day, Team.id, Team.name).select_from(players), players.c.player_id, players.c.day,
+    )
+    statement = with_team_on(statement, players.c.player_id, players.c.day).where(Team.id.is_not(None))
+    if before is not None:
+        statement = statement.where(players.c.day < before)
+    if through is not None:
+        statement = statement.where(players.c.day <= through)
     scores = {}
-    for day, team_id, name, raw in rows:
+    for day, team_id, name, *values in db.execute(statement.order_by(players.c.day)):
         key = (day, team_id, name)
-        scores[key] = scores.get(key, 0) + dilute(raw)
+        scores[key] = scores.get(key, 0) + DailyScore(*values).points
     return scores
 
 
 def team_standings(db, through):
     standings = {}
-    for (day, team_id, name), points in team_scores(db, Result.day <= through).items():
+    for (day, team_id, name), points in team_scores(db, through=through).items():
         standing = standings.setdefault(team_id, TeamStanding(name))
         standing.points += points
         standing.days.append((day, points, standing.points))
@@ -244,15 +383,16 @@ def team_standings(db, through):
 
 def total_standings(db):
     standings = {}
-    for player, day, raw in db.execute(
-        select(Player, Result.day, Result.total_score)
-        .join(Result, Result.player_id == Player.user_id)
-        .order_by(Result.day.desc())
-    ):
+    players = scored_players()
+    statement = with_activity_scores(
+        select(Player, players.c.day).select_from(players).join(Player, Player.user_id == players.c.player_id),
+        players.c.player_id, players.c.day,
+    )
+    for player, day, *values in db.execute(statement.order_by(players.c.day.desc())):
         standing = standings.setdefault(player.user_id, Standing(player))
-        points = dilute(raw)
-        standing.points += points
-        standing.days.append((day, points))
+        score = DailyScore(*values)
+        standing.points += score.points
+        standing.days.append((day, score))
     return sorted(standings.values(), key=lambda row: (
         -row.points, row.player.display_name.casefold(), row.player.user_id,
     ))
