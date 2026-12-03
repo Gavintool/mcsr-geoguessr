@@ -9,7 +9,6 @@ from itertools import groupby
 from pathlib import Path
 from threading import Lock
 from time import monotonic, time
-from urllib.parse import urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
@@ -31,7 +30,7 @@ from .flags import FLAGS, PRONOUN_LIMIT, PRONOUN_PRESETS, parse_preferences
 from .geoguessr import BASE, DEFAULT_MAP_ID, GeoGuessr, ImportError as RankingsError
 from .geoguessr import fetch_profile, parse_challenge, parse_map_id, parse_profile
 from .minecraft import (
-    AUTH_URL, GAPCHECK_URL, SEED_FIELDS, format_time, parse_seeds, recent_ranked_seed, redeem_minecraft_code,
+    GAPCHECK_URL, SEED_FIELDS, format_time, parse_seeds, recent_ranked_seed, redeem_minecraft_code,
 )
 from .models import (
     Base, ConnectVerification, Day, Membership, MinecraftAccount, MinecraftAttempt, MinecraftChallenge,
@@ -529,33 +528,20 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
             return render_template("profile.html")
 
     @app.post("/profile/minecraft/link")
-    def start_minecraft_link():
+    def verify_minecraft_link():
         require_csrf()
         with Session(engine) as db:
             viewer = connected_user(db)
             if viewer is None:
                 abort(403)
-            state = secrets.token_urlsafe(32)
-            session["minecraft_link"] = (state, viewer.geoguessr_user_id, int(time()) + CONNECT_SECONDS)
-        callback = url_for("finish_minecraft_link", _external=True,
-                           _scheme="https" if app.config["SESSION_COOKIE_SECURE"] else None)
-        return redirect(f"{AUTH_URL}/auth?{urlencode({'redirect': callback, 'state': state})}", code=303)
-
-    @app.get("/profile/minecraft/callback")
-    def finish_minecraft_link():
-        state, player_id, expires = session.get("minecraft_link", (None, None, 0))
-        if state is None or expires <= time() or not matches(request.args.get("state"), state):
-            abort(403, "Start Minecraft verification again from your profile.")
-        session.pop("minecraft_link")
-        with Session(engine) as db:
-            viewer = connected_user(db)
-            if viewer is None or viewer.geoguessr_user_id != player_id:
-                abort(403)
+            player_id = viewer.geoguessr_user_id
         try:
-            origin = urlsplit(request.url_root)
-            scheme = "https" if app.config["SESSION_COOKIE_SECURE"] else origin.scheme
-            uuid, username = redeem_minecraft_code(request.args.get("code", ""), f"{scheme}://{origin.netloc}")
+            scheme = "https" if app.config["SESSION_COOKIE_SECURE"] else request.scheme
+            uuid, username = redeem_minecraft_code(request.form.get("code", "").strip(), f"{scheme}://{request.host}")
             with write_session(engine) as db:
+                viewer = connected_user(db)
+                if viewer is None or viewer.geoguessr_user_id != player_id:
+                    abort(403)
                 link_minecraft(db, player_id, uuid, username)
             flash(f"Minecraft account linked as {username}.")
         except ValueError as error:
@@ -579,12 +565,9 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
     def protect_private_cache(response):
         if request.path.startswith("/admin") or (
             request.endpoint in {"public", "leaderboards", "archive", "profile", "connect", "verify_connect",
-                                 "request_access", "logout", "fetch_minecraft_game", "start_minecraft_link",
-                                 "finish_minecraft_link"}
+                                 "request_access", "logout", "fetch_minecraft_game", "verify_minecraft_link"}
         ):
             response.headers["Cache-Control"] = "no-store"
-        if request.endpoint == "finish_minecraft_link":
-            response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
     def header_auth():

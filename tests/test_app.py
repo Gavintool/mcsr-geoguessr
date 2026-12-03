@@ -7,7 +7,6 @@ from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
 from threading import Barrier
 from unittest.mock import Mock
-from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from itsdangerous import TimestampSigner
@@ -94,18 +93,27 @@ def test_minecraft_scheduling_times_combined_standings_and_archive(setup_app, mi
     with runner.session_transaction() as browser:
         browser.update(geoguessr_verified=True, user_id=10)
 
-    redeem = Mock(return_value=("e9cb13ee14ea4a00bea89f6347444106", "Runner"))
-    monkeypatch.setattr("mcsr_geoguessr.app.redeem_minecraft_code", redeem)
-    link = runner.post("/profile/minecraft/link", data={"csrf": csrf(runner, "/profile")})
-    location = urlsplit(link.location)
-    state = parse_qs(location.query)["state"][0]
-    assert location.netloc == "auth.aristois.net"
-    assert runner.get("/profile/minecraft/callback?code=012345&state=wrong").status_code == 403
-    redeem.assert_not_called()
-    verified = runner.get(f"/profile/minecraft/callback?code=012345&state={state}", follow_redirects=True)
+    token = csrf(runner, "/profile")
+    link_path = "/profile/minecraft/link"
+    get = Mock(return_value=Mock(status_code=403))
+    monkeypatch.setattr("mcsr_geoguessr.minecraft.requests.get", get)
+    assert guest.post(link_path, data={"csrf": csrf(guest), "code": "012345"}).status_code == 403
+    assert runner.post(link_path, data={"code": "012345"}).status_code == 403
+    invalid = runner.post(link_path, data={"csrf": token, "code": "12345"}, follow_redirects=True)
+    assert b"Enter the six-digit code" in invalid.data
+    get.assert_not_called()
+    expired = runner.post(link_path, data={"csrf": token, "code": "999999"}, follow_redirects=True)
+    assert b"invalid, expired, or already used" in expired.data
+    get.reset_mock()
+    get.return_value = Mock(status_code=200, json=Mock(return_value={
+        "status": "success", "uuid": "e9cb13ee-14ea-4a00-bea8-9f6347444106", "username": "Runner",
+    }))
+    verified = runner.post(link_path, data={"csrf": token, "code": "012345"}, follow_redirects=True)
     assert b"Linked as <strong>Runner</strong>" in verified.data
-    assert runner.get(f"/profile/minecraft/callback?code=012345&state={state}").status_code == 403
-    redeem.assert_called_once_with("012345", "http://localhost")
+    assert b'name="code"' not in verified.data
+    assert all("012345" not in response.location for response in verified.history)
+    get.assert_called_once_with("https://auth.aristois.net/token/012345", params={"origin": "http://localhost"},
+                                timeout=5, allow_redirects=False)
 
     day = (minecraft_clock.current + timedelta(days=1)).date()
     schedule = {"day": day.isoformat(), "overworld": "-9223372036854775808", "nether": "0"}
@@ -661,13 +669,14 @@ def test_theme_and_public_access_without_keys(profiles, monkeypatch):
     connect(client, profiles)
     for path in ("/signup", "/login"):
         assert client.get(path).location == "/connect"
-    for path in ("/", "/connect", "/request-access", "/admin"):
+    for path in ("/", "/connect", "/request-access", "/admin", "/profile"):
         page = client.get(path).data
         head = page.split(b"</head>")[0]
         assert b'localStorage.getItem("theme")' in head
         assert head.index(b'document.documentElement.dataset.theme') < head.index(b'rel="stylesheet"')
         assert b'data-appearance="light"' in page
         assert b'data-appearance="dark"' in page
+        assert b'<nav class="tabs" aria-label="Scoreboard">' in page
     assert b"Access requested" in client.get("/request-access").data
 
 

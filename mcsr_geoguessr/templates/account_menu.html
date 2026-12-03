@@ -1,33 +1,28 @@
 {% from "preferences.html" import avatar_content, preferences, profile_save with context %}
 <div class="account-control" data-account-state="{{ account.state }}">
   {% set on_board = request.endpoint in ('public', 'archive', 'leaderboards') %}
-  {% if account.state == "guest" and not on_board %}
-    <a href="{{ url_for('connect') }}">Connect GeoGuessr</a>
-  {% endif %}
   <details class="account-menu">
     {% if account.avatar %}
       <summary class="account-avatar" aria-label="{{ account.avatar.alt }}">
         {{ avatar_content(account.avatar) }}
       </summary>
     {% else %}
-      <summary>{{ "Account" if on_board else "Appearance" }}</summary>
+      <summary>Account</summary>
     {% endif %}
     <div class="account-panel">
       <div class="account-panel-content">
-        {% if on_board and account.state == "guest" %}
+        {% if account.state == "guest" %}
           <p class="account-name"><a href="{{ url_for('connect') }}">Connect GeoGuessr</a></p>
         {% endif %}
         {% if account.avatar %}<p class="account-name">{{ account.avatar.alt }}</p>{% endif %}
-        {% if on_board or account.organizer %}
-          <p class="account-organizer"><a href="{{ url_for('admin') }}">Organizer</a></p>
-        {% endif %}
+        <p class="account-organizer"><a href="{{ url_for('admin') }}">Organizer</a></p>
         <div class="appearance" role="group" aria-label="Appearance" hidden>
           <span>Appearance</span>
           <button class="text-button" type="button" data-appearance="light" aria-pressed="true">Light</button>
           <button class="text-button" type="button" data-appearance="dark" aria-pressed="false">Dark</button>
         </div>
         {% if account.state == "connected" %}
-          <p><a href="{{ url_for('profile', _anchor='minecraft-account') }}">Minecraft account</a></p>
+          <p><a href="{{ url_for('profile') }}">Minecraft account</a></p>
           {% if on_board and viewer and viewer.status != "approved" and not organizer %}
             <p><a href="{{ url_for('request_access') }}">{{ "Access requested" if viewer.status == "pending" else "Access denied" }}</a></p>
           {% endif %}

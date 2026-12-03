@@ -37,6 +37,8 @@ The organizer connects with the configured GeoGuessr account. The default user I
 
 Approved players and organizers can choose **Play GeoGuessr** to open the challenge in a new tab. Connected players can open their avatar menu or visit `/profile` to change their display name, photo, pronouns, and flags. Pronouns and flags appear alongside player names in standings and team contributions.
 
+The connect, access status, profile, and organizer pages share the board's top navigation and account menu.
+
 **Grant** assigns an unassigned player to a randomly selected existing team. If there are no teams, the player is approved and stays unassigned. After a team exists, grant again or assign the player manually. Repeated approval keeps existing assignments, and denial revokes challenge access while preserving membership. Team changes take effect today. Earlier scores stay with the team credited on their challenge date.
 
 The site defaults to dark mode. Open **Account** or your avatar menu and choose **Light** or **Dark** to save your preference in that browser.
@@ -62,7 +64,7 @@ The first visit to today's board or leaderboards picks a random completed MCSR R
 
 In **Organizer → Minecraft seed**, tomorrow is selected by default. Enter the Overworld seed and any separate Nether, End, or RNG seeds, then choose **Save Minecraft seed**. Blank optional fields use the Overworld seed. You can load another date or fill in today's seed if the automatic pick failed. A scheduled seed takes precedence and becomes visible to approved players on its challenge date. A match review or result locks the seed for that date.
 
-1. Open the account menu, choose **Minecraft account**, and select **Link Minecraft account**. Verify your Java account through Aristois. For local testing, open the site at `http://localhost:5000` so the verification service can return to your profile. [Aristois Minecraft verification](https://auth.aristois.net/)
+1. Open your avatar menu and choose **Minecraft account**. In Minecraft Java Edition, join `auth.aristois.net` in Multiplayer. Enter the six-digit code shown when the server disconnects you, then select **Link Minecraft account** within five minutes. Local and hosted setups use the same flow with no Aristois credentials or callback configuration. [Aristois Minecraft verification](https://auth.aristois.net/)
 2. On the daily board, open **Minecraft seed**. Play one Any% Glitchless game in an MCSR Ranked private room with those set seed values. Use the Overworld value for any dimension or RNG setting that has no separate value. [MCSR Ranked private rooms](https://wiki.mcsrranked.com/gameplay/private_rooms)
 3. After the match ends, choose **Fetch game** on the board for the date you played. The site checks the match history for that date in `DAY_TIMEZONE` and saves the first matching attempt. A forfeit or unfinished game counts as a DNF and uses up the attempt. You can fetch from an archived board if needed.
 

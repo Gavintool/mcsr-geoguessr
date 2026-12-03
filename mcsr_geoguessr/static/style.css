@@ -51,8 +51,7 @@ a:hover { color: var(--accent); }
   margin: 0 auto;
   padding: clamp(2.25rem, 6vw, 3.75rem) clamp(1.35rem, 4vw, 2rem) 4.5rem;
 }
-.page.organizer { max-width: 52rem; }
-.page.narrow { max-width: 38rem; }
+.settings-content { max-width: 38rem; }
 .masthead {
   border-bottom: 1px solid var(--ink);
   padding-bottom: 1.15rem;
@@ -438,7 +437,7 @@ summary { cursor: pointer; }
   font: 600 1.15rem "Source Serif 4", serif;
 }
 .account-organizer { margin: 0 0 0.65rem; }
-.organizer-nav { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 0.65rem; }
+input.minecraft-code { max-width: 12rem; }
 .reset-option {
   border: 1px solid var(--rule);
   background: var(--panel);

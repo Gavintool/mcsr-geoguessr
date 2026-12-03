@@ -9,7 +9,7 @@
     <a href="{{ url_for('public') }}"{% if request.endpoint == 'public' and not dated %} aria-current="page"{% endif %}>Daily board</a>
     <a href="{{ url_for('archive') }}"{% if request.endpoint == 'archive' %} aria-current="page"{% elif request.endpoint == 'public' and archived %} aria-current="true"{% endif %}>Archive</a>
     <a href="{{ url_for('leaderboards', day=dated) }}"{% if request.endpoint == 'leaderboards' %} aria-current="page"{% endif %}>Leaderboards</a>
-    {% if account.organizer %}<a href="{{ url_for('admin') }}">Organizer</a>{% endif %}
+    {% if account.organizer %}<a href="{{ url_for('admin') }}"{% if request.endpoint == 'admin' %} aria-current="page"{% endif %}>Organizer</a>{% endif %}
   </nav>
   {% include "account_menu.html" %}
 {% endblock %}

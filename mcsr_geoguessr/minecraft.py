@@ -81,14 +81,16 @@ def recent_ranked_seed(now, excluded):
 
 def redeem_minecraft_code(code, origin):
     if not re.fullmatch(r"[0-9]{6}", code):
-        raise ValueError("Minecraft verification expired. Start again from your profile.")
+        raise ValueError("Enter the six-digit code shown in Minecraft.")
     try:
         response = requests.get(f"{AUTH_URL}/token/{code}", params={"origin": origin},
                                 timeout=5, allow_redirects=False)
     except requests.RequestException:
         raise ValueError("Minecraft verification is unavailable. Try again from your profile.") from None
     if response.status_code in {403, 404}:
-        raise ValueError("Minecraft verification expired. Start again from your profile.")
+        raise ValueError("That Minecraft code is invalid, expired, or already used. Join auth.aristois.net for a new code.")
+    if response.status_code == 429:
+        raise ValueError("Too many Minecraft verification requests. Wait a moment before trying again.")
     try:
         if response.status_code == 200:
             payload = response.json()
