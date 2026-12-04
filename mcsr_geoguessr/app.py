@@ -125,7 +125,7 @@ def map_pin(round_index, lat, lng, label, **extra):
                 **extra)
 
 
-def create_app(*, fetch_rankings=None, create_challenge=None, schedule_minecraft_seed=False):
+def create_app(*, fetch_rankings=None, create_challenge=None, schedule_dailies=False):
     load_dotenv()
     app = Flask(__name__)
     app.session_interface = GeoGuessrSessionInterface()
@@ -224,17 +224,6 @@ def create_app(*, fetch_rankings=None, create_challenge=None, schedule_minecraft
         finally:
             minecraft_lock.release()
 
-    def publish_daily_minecraft_seed():
-        while True:
-            day = today()
-            try:
-                match_id = ensure_minecraft_seed(day)
-                if match_id is not None:
-                    app.logger.info("Published the Minecraft seed for %s from Ranked match %s.", day, match_id)
-            except SQLAlchemyError:
-                app.logger.exception("Could not publish the Minecraft seed for %s.", day)
-            sleep(60)
-
     def create_today_challenge():
         if not cookie:
             raise RankingsError("The GeoGuessr cookie is not configured.")
@@ -268,6 +257,34 @@ def create_app(*, fetch_rankings=None, create_challenge=None, schedule_minecraft
     def daily(*, create=True):
         with rankings_lock:
             return refresh_daily(today(), create=create)
+
+    def publish_daily_challenges():
+        while True:
+            day = today()
+            try:
+                match_id = ensure_minecraft_seed(day)
+                if match_id is not None:
+                    app.logger.info("Published the Minecraft seed for %s from Ranked match %s.", day, match_id)
+            except SQLAlchemyError:
+                app.logger.exception("Could not publish the Minecraft seed for %s.", day)
+
+            if cookie and today() == day and rankings_lock.acquire(blocking=False):
+                try:
+                    with Session(engine) as db:
+                        entry = db.get(Day, day)
+                        missing = entry is None or not entry.challenge_token
+                    if missing:
+                        refresh_daily(day, create=True)
+                except (ValueError, RankingsError) as error:
+                    app.logger.warning("Could not update the GeoGuessr challenge for %s. %s", day, error)
+                except SQLAlchemyError:
+                    app.logger.exception("Could not update the GeoGuessr challenge for %s.", day)
+                finally:
+                    rankings_lock.release()
+
+            _, midnight = day_bounds(day)
+            remaining = midnight - datetime.now(timezone.utc).timestamp()
+            sleep(max(0, min(60, remaining)))
 
     app.extensions["update_daily"] = daily
 
@@ -1037,6 +1054,6 @@ def create_app(*, fetch_rankings=None, create_challenge=None, schedule_minecraft
         flash("Team assignment saved.")
         return redirect(url_for("admin"), code=303)
 
-    if schedule_minecraft_seed and auto_seed:
-        Thread(target=publish_daily_minecraft_seed, name="daily-minecraft-seed", daemon=True).start()
+    if schedule_dailies and (auto_seed or cookie):
+        Thread(target=publish_daily_challenges, name="daily-challenges", daemon=True).start()
     return app

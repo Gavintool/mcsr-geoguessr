@@ -52,7 +52,7 @@ Verification sources:
 - The Liquipedia GeoGuessr wiki API wikitext for **A Rainbolt World** lists the official URL as `maplink`, credits slashP, and lists 110K+ locations. [Liquipedia wiki API](https://liquipedia.net/geoguessr/api.php?action=parse&page=A_Rainbolt_World&prop=wikitext&format=json)
 - GeoGuessr’s public map endpoint returned the same ID, name, and creator nick, with `published: true` and `coordinateCount: "100K+"`. [GeoGuessr map API](https://www.geoguessr.com/api/maps/65c86935d327035509fd616f)
 
-Opening today’s board at `/` or its dated URL creates a challenge if the day has no token and `GEOGUESSR_NCFA` is configured. It then imports rankings. With a saved token, the board refreshes rankings at most once per cache window per web process after a successful refresh. The window defaults to 90 seconds and is keyed by date and token. Historical boards display saved results. If a GeoGuessr request fails, the board keeps showing saved data and the organizer dashboard shows the error.
+The hosted app starts a new GeoGuessr challenge at midnight Eastern time when `GEOGUESSR_NCFA` is configured. Opening today’s board at `/` or its dated URL also creates the challenge if the day has no token. After creation, the app imports rankings. With a saved token, the board refreshes rankings at most once per cache window per web process after a successful refresh. The window defaults to 90 seconds and is keyed by date and token. Historical boards display saved results. If a GeoGuessr request fails, the board keeps showing saved data and the organizer dashboard shows the error.
 
 In **Organizer**, use **Create today’s challenge** if it’s missing or **Refresh rankings** once it exists. These actions bypass the cache. **Save a challenge by date** supports attaching an existing challenge or results URL to a date.
 
@@ -60,7 +60,7 @@ For an optional manual run, use `.venv/bin/python -m mcsr_geoguessr.daily`. It u
 
 ## Daily Minecraft seed
 
-The hosted app automatically publishes one Minecraft seed each day in `DAY_TIMEZONE`. The seed becomes available to approved players as soon as the app saves it, without organizer approval. The app looks for recent completed Ranked matches between players outside the top 100 and checks GapCheck for the playable seed values. If those matches lack playable values, it samples GapCheck's practice pool and favors matches with lower-ranked players. The selected match must be from the last 14 days. [GapCheck practice](https://gapcheck.gg/practice) · [MCSR Ranked API](https://docs.mcsrranked.com/)
+The hosted app automatically picks one Minecraft seed per day at the same midnight Eastern rollover as GeoGuessr. The seed becomes available to approved players as soon as the app saves it, without organizer approval. The app looks for recent completed Ranked matches between players outside the top 100 and checks GapCheck for the playable seed values. If those matches lack playable values, it samples GapCheck's practice pool and favors matches with lower-ranked players. The selected match must be from the last 14 days. [GapCheck practice](https://gapcheck.gg/practice) · [MCSR Ranked API](https://docs.mcsrranked.com/)
 
 In **Organizer → Minecraft seed**, tomorrow is selected by default. Enter the Overworld seed and any separate Nether, End, or RNG seeds, then choose **Save Minecraft seed**. Blank optional fields use the Overworld seed. You can load another date or fill in today's seed if the automatic pick failed. A scheduled seed takes precedence and becomes visible to approved players on its challenge date. A match review or result locks the seed for that date.
 
@@ -89,7 +89,7 @@ Both actions preserve connected accounts, profile settings, teams, and assignmen
 | `GEOGUESSR_RANKINGS_CACHE_SECONDS` | Successful on-view rankings refresh cache in seconds. Defaults to `90`. Set to `0` to refresh on every eligible visit. |
 | `GEOGUESSR_NCFA` | Value of the GeoGuessr `_ncfa` cookie. Keep it server-side. A missing value disables live creation and refresh. |
 | `DATABASE_URL` | Defaults to `sqlite:///./data/app.db`. Render supplies its Postgres connection string. |
-| `DAY_TIMEZONE` | IANA timezone used to determine today's date. Defaults to `America/New_York`. |
+| `DAY_TIMEZONE` | IANA timezone used for daily rollover. Defaults to `America/New_York`, which follows Eastern standard and daylight saving time. |
 | `MCSR_AUTO_SEED` | Enables automatic Minecraft seed selection. Defaults to true when demo seeding is off. Set to `false` for manual scheduling only. |
 | `GEOGUESSR_MAP_ID` | Defaults to `65c86935d327035509fd616f`. |
 | `GEOGUESSR_ROUNDS` | Defaults to `10`. |
@@ -124,6 +124,6 @@ The tests use temporary SQLite databases, synthetic credentials, and mocked HTTP
 
 Startup creates tables and migrates existing SQLite and PostgreSQL databases, preserving account IDs, access status, and raw results. Players who previously signed in with email must verify their GeoGuessr profiles.
 
-`render.yaml` defines the `mcsr-geoguessr` web service and `mcsr-geoguessr-db` PostgreSQL database. The web service checks for today's Minecraft seed on startup and once a minute while running. If a lookup fails, the app retries after ten minutes. The board and leaderboards also check when opened, including in local runs that use the app factory directly. Configure `GEOGUESSR_NCFA` on the web service for live challenge creation and rankings. Public boards, profile verification, and Minecraft seed selection work without that cookie. Minecraft linking, seed selection, and match fetch use public HTTPS services without API keys. [Render Blueprint](render.yaml)
+`render.yaml` defines the `mcsr-geoguessr` web service and `mcsr-geoguessr-db` PostgreSQL database. While running, the web service checks for both dailies at local midnight, on startup, and once a minute. If creation fails, the scheduler retries a missing GeoGuessr challenge on the next check and a missing Minecraft seed after a ten-minute cooldown. Opening today’s board also checks for both dailies, including in local runs that use the app factory directly. Configure `GEOGUESSR_NCFA` on the web service for live challenge creation and rankings. Public boards, profile verification, and Minecraft seed selection work without that cookie. Minecraft linking, seed selection, and match fetch use public HTTPS services without API keys. [Render Blueprint](render.yaml)
 
 Keep the session signing key stable across deploys. If you run the web service without `ADMIN_KEY`, set a stable `SECRET_KEY` before players connect.

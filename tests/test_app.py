@@ -222,6 +222,51 @@ def test_minecraft_auto_seed_is_saved_once_and_manual_seed_takes_precedence(setu
     lookup.assert_called_once()
 
 
+@pytest.mark.parametrize("midnight", (
+    datetime(2026, 7, 1, 4, tzinfo=timezone.utc),
+    datetime(2026, 12, 1, 5, tzinfo=timezone.utc),
+))
+def test_background_worker_publishes_both_dailies_at_eastern_midnight(
+    setup_app, minecraft_clock, monkeypatch, midnight,
+):
+    previous_day = midnight.date() - timedelta(days=1)
+    minecraft_clock.current = midnight - timedelta(seconds=20)
+    monkeypatch.setenv("MCSR_AUTO_SEED", "true")
+    monkeypatch.setenv("GEOGUESSR_NCFA", "fixture-cookie")
+    worker = Mock()
+    monkeypatch.setattr("mcsr_geoguessr.app.Thread", worker)
+    seeds = {"overworld": 55, "nether": 6, "end": 55, "rng": 55}
+    ranked = Mock(side_effect=[(123, seeds), (124, seeds)])
+    monkeypatch.setattr("mcsr_geoguessr.app.recent_ranked_seed", ranked)
+    create = Mock(side_effect=[
+        parse_challenge("https://www.geoguessr.com/challenge/previous"),
+        parse_challenge("https://www.geoguessr.com/challenge/current"),
+    ])
+    app = create_app(create_challenge=create, fetch_rankings=lambda _: [], schedule_dailies=True)
+    engine = app.extensions["scoreboard_db"]
+
+    waits = iter([20, 60])
+
+    def advance(seconds):
+        with Session(engine) as db:
+            assert db.get(Day, previous_day).challenge_token == "previous"
+            assert db.get(MinecraftChallenge, previous_day).match_id == 123
+            if minecraft_clock.current < midnight:
+                assert db.get(Day, midnight.date()) is None
+                assert db.get(MinecraftChallenge, midnight.date()) is None
+            else:
+                assert db.get(Day, midnight.date()).challenge_token == "current"
+                assert db.get(MinecraftChallenge, midnight.date()).match_id == 124
+        assert seconds == next(waits)
+        minecraft_clock.current += timedelta(seconds=seconds)
+
+    monkeypatch.setattr("mcsr_geoguessr.app.sleep", advance)
+    worker.return_value.start.assert_called_once()
+    with pytest.raises(StopIteration):
+        worker.call_args.kwargs["target"]()
+    assert create.call_count == ranked.call_count == 2
+
+
 def test_demo_public_and_empty_day(setup_app, monkeypatch):
     monkeypatch.setenv("SEED_DEMO", "1")
     first = create_app()
