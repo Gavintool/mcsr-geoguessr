@@ -7,8 +7,8 @@ import secrets
 from datetime import date, datetime, timedelta, timezone
 from itertools import groupby
 from pathlib import Path
-from threading import Lock
-from time import monotonic, time
+from threading import Lock, Thread
+from time import monotonic, sleep, time
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
@@ -125,7 +125,7 @@ def map_pin(round_index, lat, lng, label, **extra):
                 **extra)
 
 
-def create_app(*, fetch_rankings=None, create_challenge=None):
+def create_app(*, fetch_rankings=None, create_challenge=None, schedule_minecraft_seed=False):
     load_dotenv()
     app = Flask(__name__)
     app.session_interface = GeoGuessrSessionInterface()
@@ -220,8 +220,20 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
                     used = select(MinecraftChallenge).where(MinecraftChallenge.match_id == match_id).exists()
                     if not db.scalar(select(used)):
                         save_minecraft_seed(db, day, seeds, match_id)
+                        return match_id
         finally:
             minecraft_lock.release()
+
+    def publish_daily_minecraft_seed():
+        while True:
+            day = today()
+            try:
+                match_id = ensure_minecraft_seed(day)
+                if match_id is not None:
+                    app.logger.info("Published the Minecraft seed for %s from Ranked match %s.", day, match_id)
+            except SQLAlchemyError:
+                app.logger.exception("Could not publish the Minecraft seed for %s.", day)
+            sleep(60)
 
     def create_today_challenge():
         if not cookie:
@@ -1025,4 +1037,6 @@ def create_app(*, fetch_rankings=None, create_challenge=None):
         flash("Team assignment saved.")
         return redirect(url_for("admin"), code=303)
 
+    if schedule_minecraft_seed and auto_seed:
+        Thread(target=publish_daily_minecraft_seed, name="daily-minecraft-seed", daemon=True).start()
     return app

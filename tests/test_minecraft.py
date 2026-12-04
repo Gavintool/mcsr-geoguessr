@@ -16,7 +16,10 @@ def test_random_seed_requires_recent_ranked_match_with_playable_seeds(monkeypatc
 
     def get(url, *, params, timeout):
         assert 0 < timeout <= 2
-        if url == f"{GAPCHECK_URL}/api/matches/random":
+        if url == f"{RANKED_API}/matches":
+            assert params == {"type": 2, "count": 100, "sort": "newest"}
+            payload = {"data": []}
+        elif url == f"{GAPCHECK_URL}/api/matches/random":
             assert params == {"seedType": "RANDOM"}
             payload = {"matchId": next(sampled)}
         else:
@@ -29,13 +32,37 @@ def test_random_seed_requires_recent_ranked_match_with_playable_seeds(monkeypatc
             else:
                 payload = {"data": {"id": match_id, "type": 3 if match_id == 12 else 2,
                                     "forfeited": False, "decayed": False,
-                                    "date": (now - timedelta(days=15 if match_id == 11 else 1)).timestamp()}}
+                                    "date": int((now - timedelta(days=15 if match_id == 11 else 1)).timestamp())}}
         return Mock(json=Mock(return_value=payload))
 
     monkeypatch.setattr("mcsr_geoguessr.minecraft.requests.get", get)
     assert recent_ranked_seed(now, {10}) == (13, {"overworld": -5, "nether": 0, "end": -5, "rng": -5})
     assert checked == [(f"{host}/{path}/{match_id}", match_id) for match_id in (11, 12, 13)
                        for host, path in ((GAPCHECK_URL, "api/matches"), (RANKED_API, "matches"))]
+
+
+def test_seed_lookup_prefers_the_ranked_feed_outside_the_top_100(monkeypatch):
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    recent = {"type": 2, "forfeited": False, "decayed": False, "date": int(now.timestamp()) - 60}
+    lower_ranked = [{"eloRank": 101}, {"eloRank": 900}]
+    matches = [
+        {**recent, "id": 10, "players": lower_ranked},
+        {**recent, "id": 11, "players": [{"eloRank": 100}, {"eloRank": 900}]},
+        {**recent, "id": 12, "players": lower_ranked},
+    ]
+    match = {"matchId": 12, "rollable": True, "players": lower_ranked,
+             "overworldSeed": "-5", "netherSeed": "0", "endSeed": "-5",
+             "rngSeed": {"seed": "-5", "matches": 1, "total": 1}}
+    responses = {
+        f"{RANKED_API}/matches": {"data": matches},
+        f"{GAPCHECK_URL}/api/matches/12": {"match": match},
+    }
+
+    def get(url, **kwargs):
+        return Mock(json=Mock(return_value=responses[url]))
+
+    monkeypatch.setattr("mcsr_geoguessr.minecraft.requests.get", get)
+    assert recent_ranked_seed(now, {10}) == (12, {"overworld": -5, "nether": 0, "end": -5, "rng": -5})
 
 
 def test_seed_lookup_returns_no_candidate_when_upstream_is_unavailable(monkeypatch):

@@ -60,7 +60,7 @@ For an optional manual run, use `.venv/bin/python -m mcsr_geoguessr.daily`. It u
 
 ## Daily Minecraft seed
 
-The first visit to today's board or leaderboards picks a random completed MCSR Ranked match from the last 14 days. The app gets the playable values from GapCheck's practice pool and checks the match type and date with the official MCSR Ranked API. A saved seed stays assigned to its date. [GapCheck practice](https://gapcheck.gg/practice) · [MCSR Ranked API](https://docs.mcsrranked.com/)
+The hosted app automatically publishes one Minecraft seed each day in `DAY_TIMEZONE`. The seed becomes available to approved players as soon as the app saves it, without organizer approval. The app looks for recent completed Ranked matches between players outside the top 100 and checks GapCheck for the playable seed values. If those matches lack playable values, it samples GapCheck's practice pool and favors matches with lower-ranked players. The selected match must be from the last 14 days. [GapCheck practice](https://gapcheck.gg/practice) · [MCSR Ranked API](https://docs.mcsrranked.com/)
 
 In **Organizer → Minecraft seed**, tomorrow is selected by default. Enter the Overworld seed and any separate Nether, End, or RNG seeds, then choose **Save Minecraft seed**. Blank optional fields use the Overworld seed. You can load another date or fill in today's seed if the automatic pick failed. A scheduled seed takes precedence and becomes visible to approved players on its challenge date. A match review or result locks the seed for that date.
 
@@ -77,7 +77,7 @@ Open **Organizer → Beta resets**.
 - **Reset day** clears the saved GeoGuessr challenge, Minecraft seed, match reviews, and results for one date. Select the date and check the confirmation box. You can also use **Reset day** from an Archive row to fill in that date.
 - **Wipe all challenge progress** clears the challenges, seeds, match reviews, and results for every date. This empties the archive and all-time standings. Type `WIPE PROGRESS` to confirm.
 
-Both actions preserve connected accounts, profile settings, teams, and assignment history. Team and individual totals recalculate from the remaining results. GeoGuessr retains its original games. With automatic setup enabled, the next visit to today's board can create a fresh GeoGuessr challenge and pick another Minecraft seed.
+Both actions preserve connected accounts, profile settings, teams, and assignment history. Team and individual totals recalculate from the remaining results. GeoGuessr retains its original games. With automatic setup enabled, the next visit to today's board can create a fresh GeoGuessr challenge. The Minecraft seed returns on the next automatic check after a reset.
 
 ## Environment
 
@@ -124,6 +124,6 @@ The tests use temporary SQLite databases, synthetic credentials, and mocked HTTP
 
 Startup creates tables and migrates existing SQLite and PostgreSQL databases, preserving account IDs, access status, and raw results. Players who previously signed in with email must verify their GeoGuessr profiles.
 
-`render.yaml` defines the `mcsr-geoguessr` web service and `mcsr-geoguessr-db` PostgreSQL database. The Blueprint has no hourly cron. Configure `GEOGUESSR_NCFA` on the web service for live challenge creation and rankings. Public boards, profile verification, and Minecraft seed selection work without that cookie. Minecraft linking, seed selection, and match fetch use public HTTPS services without API keys. [Render Blueprint](render.yaml)
+`render.yaml` defines the `mcsr-geoguessr` web service and `mcsr-geoguessr-db` PostgreSQL database. The web service checks for today's Minecraft seed on startup and once a minute while running. If a lookup fails, the app retries after ten minutes. The board and leaderboards also check when opened, including in local runs that use the app factory directly. Configure `GEOGUESSR_NCFA` on the web service for live challenge creation and rankings. Public boards, profile verification, and Minecraft seed selection work without that cookie. Minecraft linking, seed selection, and match fetch use public HTTPS services without API keys. [Render Blueprint](render.yaml)
 
 Keep the session signing key stable across deploys. If you run the web service without `ADMIN_KEY`, set a stable `SECRET_KEY` before players connect.

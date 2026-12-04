@@ -61,7 +61,7 @@
 
     <section id="minecraft-seed" aria-labelledby="minecraft-seed-heading">
       <h2 id="minecraft-seed-heading">Minecraft seed</h2>
-      {% if auto_seed %}<p class="note">Schedule a seed to override the random recent Ranked match.</p>{% endif %}
+      {% if auto_seed %}<p class="note">The daily Ranked seed publishes automatically. Schedule a seed here to override the automatic pick.</p>{% endif %}
       <form method="get" action="{{ url_for('admin', _anchor='minecraft-seed') }}" class="form-actions">
         <div>
           <label for="minecraft-day">Challenge date</label>

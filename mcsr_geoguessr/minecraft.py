@@ -1,5 +1,6 @@
 import re
 from datetime import timedelta
+from random import shuffle
 from time import monotonic
 from uuid import UUID
 
@@ -14,6 +15,7 @@ RANKED_API = "https://api.mcsrranked.com"
 AUTH_URL = "https://auth.aristois.net"
 AUTH_TEST_UUID = "069a79f444e94726a5befca90e38aaf5"
 RECENT_MATCH_AGE = timedelta(days=14)
+TOP_LADDER_RANK = 100
 
 
 def parse_seeds(values):
@@ -46,37 +48,81 @@ def gapcheck_seeds(candidate, match_id):
 
 
 def recent_ranked_seed(now, excluded):
-    deadline = monotonic() + 5
+    started = monotonic()
+    deadline = started + 4
+    earliest = (now - RECENT_MATCH_AGE).timestamp()
+    latest = now.timestamp()
+    seen = set(excluded)
 
     def get(url, **params):
         remaining = deadline - monotonic()
         if remaining <= 0:
-            raise requests.Timeout()
-        response = requests.get(url, params=params, timeout=min(remaining, 2))
-        response.raise_for_status()
-        return response.json()
-
-    seen = set(excluded)
-    earliest = (now - RECENT_MATCH_AGE).timestamp()
-    for _ in range(4):
+            return {}
         try:
-            match_id = get(f"{GAPCHECK_URL}/api/matches/random", seedType="RANDOM")["matchId"]
-            if type(match_id) is not int or match_id <= 0 or match_id in seen:
-                continue
-            seen.add(match_id)
-            candidate = get(f"{GAPCHECK_URL}/api/matches/{match_id}")["match"]
-            seeds = gapcheck_seeds(candidate, match_id)
-            if seeds is None or not candidate["rollable"]:
-                continue
-            match = get(f"{RANKED_API}/matches/{match_id}")["data"]
-            if (match["id"] == match_id and match["type"] == 2 and not match["forfeited"]
-                    and not match["decayed"] and earliest <= match["date"] <= now.timestamp()):
-                return match_id, seeds
-        except (KeyError, TypeError, ValueError):
+            response = requests.get(url, params=params, timeout=min(remaining, 2))
+            response.raise_for_status()
+            data = response.json()
+            return data if isinstance(data, dict) else {}
+        except (requests.RequestException, ValueError):
+            return {}
+
+    def eligible(match, match_id):
+        return (isinstance(match, dict) and match.get("id") == match_id and match.get("type") == 2
+                and match.get("forfeited") is False and match.get("decayed") is False
+                and type(match.get("date")) is int and earliest <= match["date"] <= latest)
+
+    def playable(match_id):
+        seen.add(match_id)
+        candidate = get(f"{GAPCHECK_URL}/api/matches/{match_id}").get("match")
+        seeds = gapcheck_seeds(candidate, match_id)
+        if seeds is not None and candidate.get("rollable") is True:
+            return seeds, best_ladder_rank(candidate)
+
+    # Check the general match feed before sampling GapCheck's practice pool.
+    matches = get(f"{RANKED_API}/matches", type=2, count=100, sort="newest").get("data")
+    preferred = []
+    if isinstance(matches, list):
+        for match in matches:
+            match_id = match.get("id") if isinstance(match, dict) else None
+            if (type(match_id) is int and 0 < match_id < 2**63 and match_id not in seen
+                    and eligible(match, match_id) and best_ladder_rank(match) > TOP_LADDER_RANK):
+                preferred.append(match_id)
+    shuffle(preferred)
+    for match_id in preferred[:3]:
+        if match_id not in seen:
+            candidate = playable(match_id)
+            if candidate is not None and candidate[1] > TOP_LADDER_RANK:
+                return match_id, candidate[0]
+
+    fallback = None
+    fallback_rank = -1
+    deadline = started + 10
+    for _ in range(4):
+        match_id = get(f"{GAPCHECK_URL}/api/matches/random", seedType="RANDOM").get("matchId")
+        if type(match_id) is not int or not 0 < match_id < 2**63 or match_id in seen:
             continue
-        except requests.RequestException:
-            break
-    return None
+        candidate = playable(match_id)
+        if candidate is None:
+            continue
+        seeds, rank = candidate
+        if rank <= fallback_rank:
+            continue
+        match = get(f"{RANKED_API}/matches/{match_id}").get("data")
+        if eligible(match, match_id):
+            if rank > TOP_LADDER_RANK:
+                return match_id, seeds
+            fallback, fallback_rank = (match_id, seeds), rank
+    return fallback
+
+
+def best_ladder_rank(match):
+    players = match.get("players")
+    if not isinstance(players, list) or len(players) != 2:
+        return 0
+    ranks = [player.get("eloRank") if isinstance(player, dict) else None for player in players]
+    if any(type(rank) is not int or rank < 1 for rank in ranks):
+        return 0
+    return min(ranks)
 
 
 def redeem_minecraft_code(code, origin):
