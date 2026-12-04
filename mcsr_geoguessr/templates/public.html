@@ -1,5 +1,5 @@
 {% extends "board_base.html" %}
-{% from "standings.html" import teams_table, player_name with context %}
+{% from "standings.html" import teams_table, player_name, minecraft_standings with context %}
 {% block title %}{{ label }}{% endblock %}
 {% block heading %}
   <div class="day-heading">
@@ -92,7 +92,7 @@
     <section id="minecraft" aria-labelledby="minecraft-heading">
       <div class="section-head">
         <h2 id="minecraft-heading">Minecraft seed</h2>
-        {% if minecraft %}<a class="section-link" href="{{ url_for('leaderboards', day=dated, _anchor='minecraft-standings') }}">Minecraft times →</a>{% endif %}
+        {% if minecraft %}<a class="section-link" href="#minecraft-standings">Minecraft times ↓</a>{% endif %}
       </div>
       {% if not minecraft %}
         <p class="note">No Minecraft seed is available today yet.</p>
@@ -130,6 +130,8 @@
       {% endif %}
     </section>
   {% endif %}
+
+  {% if minecraft or rankings|selectattr('score.minecraft_played')|first %}{{ minecraft_standings() }}{% endif %}
 
   <section aria-labelledby="map-heading" id="locations">
     <div class="section-head"><h2 id="map-heading">Round locations</h2></div>

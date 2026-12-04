@@ -355,6 +355,15 @@ def board(db, day, *, archived):
     return teams, rankings
 
 
+def minecraft_team_times(teams):
+    totals = []
+    for name, _, members in teams:
+        times = [score.minecraft_ms for _, score in members if score.minecraft_ms is not None]
+        if times:
+            totals.append((name, len(times), sum(times)))
+    return sorted(totals, key=lambda row: (row[2], row[0].casefold()))
+
+
 def team_scores(db, *, before=None, through=None):
     players = scored_players()
     statement = with_activity_scores(
@@ -398,16 +407,14 @@ def total_standings(db):
     ))
 
 
-def reveal_board(db, day, viewer, organizer):
-    can_reveal = True
-    if not organizer:
-        if viewer is None:
-            return None, []
-        can_reveal = select(Result).where(
-            Result.day == day, Result.player_id == viewer.geoguessr_user_id,
-        ).exists()
-        if not db.scalar(select(can_reveal)):
-            return None, []
+def reveal_board(db, day, viewer):
+    if viewer is None:
+        return None, []
+    can_reveal = select(Result).where(
+        Result.day == day, Result.player_id == viewer.geoguessr_user_id,
+    ).exists()
+    if not db.scalar(select(can_reveal)):
+        return None, []
     locations = db.scalars(select(DayLocation).where(
         DayLocation.day == day, can_reveal,
     ).order_by(DayLocation.round_index)).all()

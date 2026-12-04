@@ -106,7 +106,7 @@
   </section>
 {% endmacro %}
 
-{% macro minecraft_table() %}
+{% macro minecraft_standings() %}
   {% set attempts = rankings|selectattr('score.minecraft_played')|list %}
   {% set finishers = attempts|rejectattr('score.minecraft_place', 'none')|sort(attribute='score.minecraft_place,player.display_name,player.user_id') %}
   {% set dnfs = attempts|selectattr('score.minecraft_place', 'none')|sort(attribute='player.display_name,player.user_id') %}
@@ -129,5 +129,26 @@
       </tbody>
     </table>
     <p class="note">First place earns {{ "{:,}".format(minecraft_max_points) }} points. Other finishers earn points by place and field size. A DNF earns zero.</p>
+  </section>
+  <section aria-labelledby="minecraft-team-times-heading">
+    <div class="section-head"><h2 id="minecraft-team-times-heading">Minecraft team times</h2></div>
+    <table aria-labelledby="minecraft-team-times-heading">
+      <thead><tr><th scope="col">#</th><th scope="col">Team</th><th scope="col" class="num">Finishers</th><th scope="col" class="num">Total time</th></tr></thead>
+      <tbody>
+        {% set rank = namespace(place=0) %}
+        {% for name, finishers, time_ms in minecraft_team_totals %}
+          {% if loop.first or time_ms != loop.previtem[2] %}{% set rank.place = loop.index %}{% endif %}
+          <tr>
+            <td class="place">{{ rank.place }}</td>
+            <td>{{ name }}</td>
+            <td class="num">{{ finishers }}</td>
+            <td class="num">{{ format_time(time_ms) }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="4" class="empty">No team finish times yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="note">Team totals add the finish times of team members for this day.</p>
   </section>
 {% endmacro %}

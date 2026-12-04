@@ -1,5 +1,5 @@
 {% extends "board_base.html" %}
-{% from "standings.html" import teams_table, daily_table, player_name, contribution, minecraft_table with context %}
+{% from "standings.html" import teams_table, daily_table, player_name, contribution, minecraft_standings with context %}
 {% block title %}Leaderboards · {{ label }}{% endblock %}
 {% block heading %}
   <div class="day-heading">
@@ -84,5 +84,5 @@
     {{ teams_table("Daily team") }}
     {{ daily_table("Daily individual") }}
   </div>
-  {% if has_minecraft %}{{ minecraft_table() }}{% endif %}
+  {% if has_minecraft %}{{ minecraft_standings() }}{% endif %}
 {% endblock %}

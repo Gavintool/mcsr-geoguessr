@@ -40,7 +40,7 @@ from .ranked_games import first_daily_attempt, validate_review_match
 from .scoring import MINECRAFT_MAX_POINTS, dilute, format_distance, round_highlights
 from .seed import seed_demo
 from .store import (
-    assign_team, board, import_day, link_minecraft, minecraft_reviews, past_challenges, player_flags,
+    assign_team, board, import_day, link_minecraft, minecraft_reviews, minecraft_team_times, past_challenges, player_flags,
     reset_challenge, reveal_board, review_minecraft_match, save_minecraft_seed, team_standings,
     total_standings, update_linked_identity, wipe_progress,
 )
@@ -367,7 +367,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None, schedule_dailies=F
             round_index = request.args.get("round", type=int)
             if round_index is not None and not 1 <= round_index < 2**31:
                 abort(404)
-            locations, rounds = reveal_board(db, current_day, viewer, organizer)
+            locations, rounds = reveal_board(db, current_day, viewer)
             closest, hardest = round_highlights(locations or (), rounds)
             best_score = max(geo_rankings, key=lambda row: (row.score.geo_raw, -row.score.geo_placement), default=None)
             podium = [team for team in teams if any(score.played for _, score in team[2])][:3]
@@ -390,7 +390,8 @@ def create_app(*, fetch_rankings=None, create_challenge=None, schedule_dailies=F
                 for detail, player in details if detail.guess_lat is not None and detail.guess_lng is not None
             )
             return render_template(
-                "public.html", day=current_day, entry=entry, teams=teams, podium=podium, archived=archived,
+                "public.html", day=current_day, entry=entry, teams=teams, rankings=rankings,
+                podium=podium, archived=archived, minecraft_team_totals=minecraft_team_times(teams),
                 team_totals={row.name: row.points for row in team_standings(db, current_day)},
                 viewer=viewer, organizer=organizer, flags_by_player=player_flags(db),
                 is_today=current_day == board_today,
@@ -464,7 +465,9 @@ def create_app(*, fetch_rankings=None, create_challenge=None, schedule_dailies=F
             return render_template(
                 "leaderboards.html", day=current_day, teams=teams, rankings=rankings,
                 team_totals=team_standings(db, current_day), totals=total_standings(db),
-                has_minecraft=current_day <= board_today and db.get(MinecraftChallenge, current_day) is not None,
+                has_minecraft=(current_day <= board_today and db.get(MinecraftChallenge, current_day) is not None)
+                or any(row.score.minecraft_played for row in rankings),
+                minecraft_team_totals=minecraft_team_times(teams),
                 archived=archived, flags_by_player=player_flags(db),
                 viewer=connected_user(db), organizer=session_is_admin(db),
             )

@@ -21,9 +21,10 @@ Open [Today](http://localhost:5000/) or use `/days/YYYY-MM-DD` for a particular 
 - **Daily board** ranks teams by combined daily score and shows each team’s running total beside it. Expand a team in **Team rankings** to see each member’s contribution.
 - **Best score** shows the highest raw individual GeoGuessr total. **Best guess** shows the closest recorded guess to an official location. **Hardest round** shows the round with the lowest average raw score and the number of scores included.
 - **Archive** groups saved GeoGuessr challenges and Minecraft seeds by month and counts each player once per day. Select a month to narrow the list. Open a challenge for its saved board or choose **View** in the **Scores** column for its daily standings.
-- **Leaderboards** shows combined daily team and individual points, cumulative team standings, and all-time individual standings. **Minecraft times** ranks finishers by in-game time and lists attempts that did not finish. Expand a team under **Total team** to see daily points and running subtotals. On dated boards, team totals run through the selected date. Open a GeoGuessr score for its round breakdown.
+- **Minecraft times** appears below the seed on the daily board and on Leaderboards. It ranks finishers by in-game time and lists attempts that did not finish. **Minecraft team times** shows each team's summed finish times and finisher count for the selected day. Teams with a finish are ordered by lowest total time.
+- **Leaderboards** shows combined daily team and individual points, cumulative team standings, and all-time individual standings. Expand a team under **Total team** to see daily points and running subtotals. On dated boards, team totals run through the selected date. Open a GeoGuessr score for its round breakdown.
 
-Best Guess, Hardest Round, and the round breakdowns become visible after you have a result for that date. Organizers can see them for any date. Map pins appear when GeoGuessr supplies coordinates.
+Complete the day's GeoGuessr challenge while using the GeoGuessr profile connected to this site. Once your result appears on the board, you can see Best Guess, Hardest Round, the round breakdowns, and any map pins GeoGuessr supplies. This also applies to organizers.
 
 ## Accounts and organizer access
 

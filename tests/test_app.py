@@ -88,6 +88,8 @@ def test_minecraft_scheduling_times_combined_standings_and_archive(setup_app, mi
         db.flush()
         db.add_all([User(id=10, geoguessr_user_id="runner", status="approved"),
                     Membership(player_id="runner", team_id=1),
+                    Membership(player_id="rival", team_id=1),
+                    Membership(player_id="dnf", team_id=1),
                     MinecraftAccount(player_id="rival", uuid="a" * 32, username="Rival"),
                     MinecraftAccount(player_id="dnf", uuid="b" * 32, username="DnfRunner")])
     with runner.session_transaction() as browser:
@@ -180,16 +182,21 @@ def test_minecraft_scheduling_times_combined_standings_and_archive(setup_app, mi
         db.add_all([MinecraftAttempt(day=day, player_id="rival", match_id=55, time_ms=900_000),
                     MinecraftAttempt(day=day, player_id="dnf", match_id=55)])
     page = guest.get(f"{board_path}/leaderboards")
-    team_points(page, "Red", 5000)
+    team_points(page, "Red", 10000)
     assert b"20:00.000" in page.data and b"0:01.000" not in page.data and b"Self-reported" not in page.data
-    assert b"2,500 GeoGuessr" in page.data and b"2,500 Minecraft" in page.data
+    assert b"2,500 GeoGuessr" in page.data and b"7,500 Minecraft" in page.data
     assert b'<abbr title="Did not finish">DNF</abbr>' in page.data
     assert b"5,000</summary>" in page.data
+    for path in ("/", board_path, f"{board_path}/leaderboards"):
+        standings = guest.get(path)
+        assert standings.status_code == 200
+        assert b'id="minecraft-standings"' in standings.data
+        assert re.search(rb'>Red</td>\s*<td class="num">2</td>\s*<td class="num">35:00\.000</td>', standings.data)
 
     minecraft_clock.current += timedelta(days=1)
     archive = guest.get("/archive").data
     assert f'href="{board_path}"'.encode() in archive
-    assert b"5,000 pts" in archive and b'<td class="num">3</td>' in archive
+    assert b"10,000 pts" in archive and b'<td class="num">3</td>' in archive
     assert organizer.post("/admin/daily/reset", data={
         "day": day.isoformat(), "confirm": "yes", "csrf": csrf(organizer),
     }).status_code == 303
@@ -1202,10 +1209,12 @@ def spoilers(setup_app, profiles):
 
 
 def test_day_and_historical_map_spoilers(spoilers):
-    _, admin, runner, other, spectator, guest, historical, _ = spoilers
+    app, admin, runner, other, spectator, guest, historical, _ = spoilers
+    with write_session(app.extensions["scoreboard_db"]) as db:
+        db.scalar(select(User).where(User.geoguessr_user_id == "other")).is_admin = True
     for path, official, guess, allowed, blocked in (
-        ("/", b"41.123456", b"42.234567", (admin, runner), (guest, spectator, other)),
-        (f"/days/{historical}", b"43.345678", b"44.456789", (admin, runner, other), (guest, spectator)),
+        ("/", b"41.123456", b"42.234567", (runner,), (guest, spectator, other, admin)),
+        (f"/days/{historical}", b"43.345678", b"44.456789", (runner, other), (guest, spectator, admin)),
     ):
         for client in blocked:
             for suffix in ("", "?player=runner", "?round=1", "?player=runner&round=1"):
@@ -1348,29 +1357,34 @@ def test_same_token_fills_missing_locations_without_overwriting_and_replace_clea
     app = create_app(fetch_rankings=lambda _: parse_rankings(items))
     client = app.test_client()
     client.post("/admin/login", data={"key": setup_app, "csrf": csrf(client)})
+    runner = app.test_client()
     path = f"/days/{DATE}?player=runner"
 
     def save(url=LINK):
         return client.post("/admin/challenge", data={"day": DATE, "url": url, "csrf": csrf(client)})
 
     assert save().status_code == 303
-    assert b"no official locations" in client.get(path).data
+    with write_session(app.extensions["scoreboard_db"]) as db:
+        db.add(User(id=10, geoguessr_user_id="runner", status="approved"))
+    with runner.session_transaction() as browser:
+        browser.update(geoguessr_verified=True, user_id=10)
+    assert b"no official locations" in runner.get(path).data
     items[:] = [round_item("runner", 4695, lat=41.123456, guess=42.234567)]
     avatar = "https://images.geoguessr.com/pins/runner.png"
     items[0]["game"]["player"]["pin"] = {"url": avatar}
     save()
-    assert b"41.123456" in client.get(path).data
+    assert b"41.123456" in runner.get(path).data
     with Session(app.extensions["scoreboard_db"]) as db:
         assert db.get(Player, "runner").avatar_url == avatar
     items[:] = [round_item("runner", 4695, lat=40.56789)]
     items[0]["game"]["rounds"].append({"lat": 60.54321, "lng": 30.12345})
     save()
-    page = client.get(path).data
+    page = runner.get(path).data
     assert b"41.123456" in page and b"60.54321" in page and b"40.56789" not in page
     items[:] = [{"userId": "other", "playerName": "Other", "totalScore": 919}]
     save(LINK + "2")
-    page = client.get(path).data
-    assert b"Other" in page and b"Runner" not in page and b"41.123456" not in page
+    page = runner.get(path).data
+    assert b"Other" in page and b"round-pins" not in page and b"41.123456" not in page
     with Session(app.extensions["scoreboard_db"]) as db:
         assert db.scalars(select(DayLocation)).all() == []
         assert db.scalars(select(ResultRound)).all() == []
