@@ -91,11 +91,19 @@ def test_minecraft_account_redemption_checks_origin_and_rejects_test_identity(mo
         redeem_minecraft_code("012345", "https://scoreboard.example")
 
 
-def test_ranked_lookup_checks_earliest_matching_game_across_pages_and_seasons(monkeypatch):
+@pytest.mark.parametrize(("outcome", "completion", "expected", "expected_id"), [
+    ("drawn", None, 900_000, 180),
+    ("forfeited", None, 900_000, 180),
+    ("finished", 1_200_000, 900_000, 200),
+    ("finished", 240_000, 240_000, 200),
+])
+def test_ranked_lookup_checks_earliest_matching_game_across_pages_and_seasons(
+    monkeypatch, outcome, completion, expected, expected_id,
+):
     uuid = "e9cb13ee14ea4a00bea89f6347444106"
     other = "f0cb13ee14ea4a00bea89f6347444106"
     start, end = 1000, 2000
-    reviewed_seeds = {"overworld": 4, "nether": 1, "end": 4, "rng": 4}
+    daily_seeds = {"overworld": 4, "nether": 1, "end": 4, "rng": 4}
     requested_details = []
 
     def match(match_id, timestamp, season=12, *, filtered=False):
@@ -116,7 +124,7 @@ def test_ranked_lookup_checks_earliest_matching_game_across_pages_and_seasons(mo
             return {"data": [match(value, 1950, filtered=True) for value in range(300, 200, -1)]}
         match_id = int(url.rsplit("/", 1)[1])
         if url.startswith(GAPCHECK_URL):
-            if match_id == 179:
+            if match_id == 179 or match_id == 180 and expected_id == 200:
                 return {"match": {"matchId": match_id, "overworldSeed": "8", "netherSeed": "1",
                                   "endSeed": "8", "rngSeed": {"seed": "8", "matches": 1, "total": 1}}}
             if match_id == 200:
@@ -124,17 +132,14 @@ def test_ranked_lookup_checks_earliest_matching_game_across_pages_and_seasons(mo
                                   "endSeed": "4", "rngSeed": {"seed": "4", "matches": 1, "total": 1}}}
             return {"match": {"matchId": match_id, "overworldSeed": ""}}
         requested_details.append(match_id)
-        if match_id == 200:
-            return {"data": {**match(200, 1300), "result": {"uuid": other, "time": 120000},
-                             "completions": [{"uuid": other, "time": 120000}, {"uuid": uuid, "time": 240000}]}}
-        return {"data": {**match(180, 1090, 11), "result": {"uuid": other, "time": 120000},
-                         "completions": [{"uuid": other, "time": 120000}]}}
+        assert match_id == expected_id
+        candidate = match(180, 1090, 11) if match_id == 180 else match(200, 1300)
+        data = {**candidate, "result": {"uuid": None if outcome == "drawn" else other, "time": 120000},
+                "forfeited": outcome == "forfeited"}
+        if outcome != "forfeited":
+            data["completions"] = [{"uuid": uuid, "time": completion}] if completion else []
+        return {"data": data}
 
     monkeypatch.setattr("mcsr_geoguessr.ranked_games.request_json", request)
-    with pytest.raises(ValueError, match="Match #180 needs an organizer seed review"):
-        first_daily_attempt(uuid, start, end, reviewed_seeds, {200: True})
-    assert requested_details == []
-    assert first_daily_attempt(uuid, start, end, reviewed_seeds, {180: True, 200: True}) == Attempt(180, None)
-    assert requested_details == [180]
-    assert first_daily_attempt(uuid, start, end, reviewed_seeds, {180: False}) == Attempt(200, 240000)
-    assert requested_details == [180, 200]
+    assert first_daily_attempt(uuid, start, end, daily_seeds, {}) == Attempt(expected_id, expected)
+    assert requested_details == [expected_id]

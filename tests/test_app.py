@@ -19,10 +19,10 @@ from mcsr_geoguessr.app import CONNECT_ATTEMPTS, DEFAULT_ORGANIZER_ID, create_ap
 from mcsr_geoguessr.geoguessr import ImportError as RankingsError, parse_challenge, parse_rankings
 from mcsr_geoguessr.models import (
     ConnectVerification, Day, DayLocation, Membership, MinecraftAccount, MinecraftAttempt,
-    MinecraftChallenge, MinecraftMatchReview, MinecraftResult, Player, PlayerAvatar, Result,
+    MinecraftChallenge, MinecraftResult, Player, PlayerAvatar, Result,
     ResultRound, Team, User, write_session,
 )
-from mcsr_geoguessr.ranked_games import Attempt
+from mcsr_geoguessr.minecraft import GAPCHECK_URL, RANKED_API
 from mcsr_geoguessr.scoring import dilute, team_day_score
 from mcsr_geoguessr.store import import_day
 
@@ -141,36 +141,42 @@ def test_minecraft_scheduling_times_combined_standings_and_archive(setup_app, mi
         **result_form, "revision": "stale",
     }, follow_redirects=True).data
 
-    find = Mock(side_effect=[ValueError("Match #55 needs an organizer seed review"), Attempt(55, 1_200_000)])
-    validate = Mock()
-    monkeypatch.setattr("mcsr_geoguessr.app.first_daily_attempt", find)
-    monkeypatch.setattr("mcsr_geoguessr.app.validate_review_match", validate)
-    assert b"Match #55 needs an organizer seed review" in runner.post(
-        result_path, data=result_form, follow_redirects=True,
-    ).data
+    uuid = "e9cb13ee14ea4a00bea89f6347444106"
+    match = {"id": 55, "date": int(minecraft_clock.current.timestamp()), "season": 12, "type": 3,
+             "players": [{"uuid": uuid}], "seed": None}
+
+    def ranked_response(url, **kwargs):
+        if url == f"{RANKED_API}/matches":
+            previous = {**match, "date": match["date"] - 86400, "season": 11}
+            return Mock(json=Mock(return_value={"data": [previous if "season" in kwargs["params"] else match]}))
+        if url == f"{RANKED_API}/users/{uuid}/matches":
+            return Mock(json=Mock(return_value={"data": [match]}))
+        if url == f"{GAPCHECK_URL}/api/matches/55":
+            return Mock(json=Mock(return_value={"match": {
+                "matchId": 55, "overworldSeed": schedule["overworld"], "netherSeed": schedule["nether"],
+                "endSeed": schedule["overworld"], "rngSeed": {"seed": schedule["overworld"], "matches": 1, "total": 1},
+            }}))
+        assert url == f"{RANKED_API}/matches/55"
+        return Mock(json=Mock(return_value={"data": {
+            **match, "completions": [{"uuid": uuid, "time": 1_200_000}],
+        }}))
+
+    get = Mock(side_effect=ranked_response)
+    monkeypatch.setattr("mcsr_geoguessr.ranked_games.requests.get", get)
     with write_session(engine) as db:
         db.add(MinecraftResult(day=day, player_id="runner", time_ms=1_000))
     assert b"Self-reported" in guest.get(f"{board_path}/leaderboards").data
-    review = {"day": day.isoformat(), "match_id": "55", "decision": "daily", "csrf": csrf(organizer)}
-    assert guest.post("/admin/minecraft/match", data=review).status_code == 403
-    assert b"Seed review saved for Ranked match #55" in organizer.post(
-        "/admin/minecraft/match", data=review, follow_redirects=True,
-    ).data
-    validate.assert_called_once()
-    start, end = validate.call_args.args[1:]
-    assert datetime.fromtimestamp(start, timezone.utc).hour == 5
-    assert end - start == 86400
-    assert b"Your first Minecraft attempt is saved." in runner.post(
-        result_path, data={**result_form, "time": "1:00"}, follow_redirects=True,
-    ).data
-    assert find.call_args.args[-1] == {55: True}
+    assert b"Review a Ranked match seed" not in organizer.get("/admin").data
+    saved = runner.post(result_path, data={**result_form, "time": "1:00"}, follow_redirects=True)
+    assert b"Your first Minecraft attempt is saved." in saved.data
+    assert b"Scored time 15:00.000." in saved.data
+    with Session(engine) as db:
+        assert db.get(MinecraftAttempt, (day, "runner")).time_ms == 900_000
+    get.reset_mock()
     assert b"Your first Minecraft attempt is already saved." in runner.post(
         result_path, data=result_form, follow_redirects=True,
     ).data
-    assert find.call_count == 2
-    assert b"seed review is locked" in organizer.post("/admin/minecraft/match", data={
-        **review, "decision": "different",
-    }, follow_redirects=True).data
+    get.assert_not_called()
     assert b"seed is locked" in organizer.post("/admin/minecraft", data={
         **seed_form, "nether": "999",
     }, follow_redirects=True).data
@@ -179,31 +185,29 @@ def test_minecraft_scheduling_times_combined_standings_and_archive(setup_app, mi
         import_day(db, day, parse_challenge(LINK), parse_rankings([
             {"userId": "runner", "playerName": "Runner", "totalScore": 25000},
         ]))
-        db.add_all([MinecraftAttempt(day=day, player_id="rival", match_id=55, time_ms=900_000),
+        db.add_all([MinecraftAttempt(day=day, player_id="rival", match_id=55, time_ms=600_000),
                     MinecraftAttempt(day=day, player_id="dnf", match_id=55)])
     page = guest.get(f"{board_path}/leaderboards")
-    team_points(page, "Red", 10000)
-    assert b"20:00.000" in page.data and b"0:01.000" not in page.data and b"Self-reported" not in page.data
-    assert b"2,500 GeoGuessr" in page.data and b"7,500 Minecraft" in page.data
-    assert b'<abbr title="Did not finish">DNF</abbr>' in page.data
+    team_points(page, "Red", 14166)
+    assert b"15:00.000" in page.data and b"20:00.000" not in page.data and b"0:01.000" not in page.data and b"Self-reported" not in page.data
+    assert b"2,500 GeoGuessr" in page.data and b"11,666 Minecraft" in page.data
     assert b"5,000</summary>" in page.data
     for path in ("/", board_path, f"{board_path}/leaderboards"):
         standings = guest.get(path)
         assert standings.status_code == 200
         assert b'id="minecraft-standings"' in standings.data
-        assert re.search(rb'>Red</td>\s*<td class="num">2</td>\s*<td class="num">35:00\.000</td>', standings.data)
+        assert re.search(rb'>Red</td>\s*<td class="num">3</td>\s*<td class="num">40:00\.000</td>', standings.data)
 
     minecraft_clock.current += timedelta(days=1)
     archive = guest.get("/archive").data
     assert f'href="{board_path}"'.encode() in archive
-    assert b"10,000 pts" in archive and b'<td class="num">3</td>' in archive
+    assert b"14,166 pts" in archive and b'<td class="num">3</td>' in archive
     assert organizer.post("/admin/daily/reset", data={
         "day": day.isoformat(), "confirm": "yes", "csrf": csrf(organizer),
     }).status_code == 303
     with Session(engine) as db:
         assert db.get(MinecraftChallenge, day) is None and db.get(MinecraftAttempt, (day, "runner")) is None
         assert db.get(MinecraftResult, (day, "runner")) is None
-        assert db.get(MinecraftMatchReview, (day, 55)) is None
         assert db.get(MinecraftAccount, "runner").username == "Runner"
     assert board_path.encode() not in guest.get("/archive").data
 

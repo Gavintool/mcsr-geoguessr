@@ -86,32 +86,6 @@
         </div>
         <button type="submit">Save Minecraft seed</button>
       </form>
-      <details class="reset-option" id="minecraft-match-review">
-        <summary>Review a Ranked match seed</summary>
-        <p class="note">Use this when Fetch game reports a match whose seed the site could not verify. Check the seed used in the private room before saving a decision.</p>
-        <form method="post" action="{{ url_for('review_ranked_match') }}">
-          {{ form_token() }}
-          <div class="minecraft-seed-fields">
-            <div>
-              <label for="review-match-day">Challenge date</label>
-              <input id="review-match-day" name="day" type="date" value="{{ day }}" max="{{ day }}" required>
-            </div>
-            <div>
-              <label for="review-match-id">Ranked match ID</label>
-              <input id="review-match-id" name="match_id" type="text" inputmode="numeric" maxlength="19" required>
-            </div>
-            <div>
-              <label for="review-match-seed">Seed used</label>
-              <select id="review-match-seed" name="decision" required>
-                <option value="">Choose</option>
-                <option value="daily">Daily seed</option>
-                <option value="different">Different seed</option>
-              </select>
-            </div>
-          </div>
-          <button type="submit">Save seed review</button>
-        </form>
-      </details>
     </section>
 
     <section id="beta-resets" aria-labelledby="beta-resets-heading">

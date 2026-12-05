@@ -111,8 +111,8 @@
             <a class="section-link" href="{{ gapcheck_url }}/m/{{ minecraft.match_id }}" target="_blank" rel="noopener">Source match ↗</a>
           {% endif %}
           {% if minecraft_attempt %}
-            <p class="note">First attempt saved from match #{{ minecraft_attempt.match_id }}.
-              {% if minecraft_attempt.time_ms is none %}Did not finish.{% else %}Finish time {{ format_time(minecraft_attempt.time_ms) }}.{% endif %}
+            <p class="note">First attempt saved from match #{{ minecraft_attempt.minecraft_match }}.
+              Scored time {{ format_time(minecraft_attempt.minecraft_ms) }}.
             </p>
           {% elif minecraft_account %}
             <form class="minecraft-time" method="post" action="{{ url_for('fetch_minecraft_game', day=day.isoformat()) }}">
@@ -120,7 +120,7 @@
               <input type="hidden" name="revision" value="{{ minecraft.revision }}">
               <button type="submit">Fetch game</button>
             </form>
-            <p class="note">Fetch after the match ends. Your first game on the daily seed counts, even if you did not finish.</p>
+            <p class="note">Play the daily seed before fetching. If seed data is missing, your first eligible private-room game can count. Unfinished runs and finishes over 15 minutes count as 15 minutes.</p>
           {% elif can_submit %}
             <p><a href="{{ url_for('profile') }}">Link your Minecraft account</a> to fetch your game.</p>
           {% endif %}

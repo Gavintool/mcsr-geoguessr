@@ -9,7 +9,7 @@ from .models import (
     Day, DayLocation, Membership, MinecraftAccount, MinecraftAttempt, MinecraftChallenge,
     MinecraftMatchReview, MinecraftResult, Player, PlayerFlag, Result, ResultRound, Team, TeamAssignment,
 )
-from .scoring import dilute, minecraft_points
+from .scoring import MINECRAFT_MAX_TIME_MS, dilute, minecraft_points
 
 
 def clear_results(db, day=None):
@@ -88,17 +88,6 @@ def link_minecraft(db, player_id, uuid, username):
 def minecraft_reviews(db, day):
     return dict(db.execute(select(MinecraftMatchReview.match_id, MinecraftMatchReview.matches_seed)
                            .where(MinecraftMatchReview.day == day)).all())
-
-
-def review_minecraft_match(db, day, match_id, matches_seed):
-    review = db.get(MinecraftMatchReview, (day, match_id))
-    if review is None:
-        db.add(MinecraftMatchReview(day=day, match_id=match_id, matches_seed=matches_seed))
-    elif review.matches_seed != matches_seed:
-        has_attempt = select(MinecraftAttempt).where(MinecraftAttempt.day == day).exists()
-        if db.scalar(select(has_attempt)):
-            raise ValueError("This seed review is locked because a Minecraft attempt has been saved.")
-        review.matches_seed = matches_seed
 
 
 @dataclass
@@ -202,7 +191,7 @@ class DailyScore:
     minecraft_ms: int | None
     geo_placement: int | None
     minecraft_place: int | None
-    minecraft_finishers: int | None
+    minecraft_players: int | None
     minecraft_played: bool
     minecraft_match: int | None
 
@@ -216,7 +205,7 @@ class DailyScore:
 
     @property
     def minecraft_points(self):
-        return minecraft_points(self.minecraft_place, self.minecraft_finishers) if self.minecraft_place is not None else 0
+        return minecraft_points(self.minecraft_place, self.minecraft_players) if self.minecraft_place is not None else 0
 
     @property
     def points(self):
@@ -300,24 +289,23 @@ def minecraft_rankings():
     has_attempt = select(MinecraftAttempt).where(
         MinecraftAttempt.day == MinecraftResult.day, MinecraftAttempt.player_id == MinecraftResult.player_id,
     ).exists()
-    attempts = select(MinecraftAttempt.day, MinecraftAttempt.player_id, MinecraftAttempt.time_ms,
-                      MinecraftAttempt.match_id).union_all(
+    saved = select(MinecraftAttempt.day, MinecraftAttempt.player_id, MinecraftAttempt.time_ms,
+                   MinecraftAttempt.match_id).union_all(
         select(MinecraftResult.day, MinecraftResult.player_id, MinecraftResult.time_ms, literal(None, BigInteger()))
         .where(~has_attempt),
     ).subquery()
-    place = func.rank().over(
-        partition_by=attempts.c.day, order_by=(case((attempts.c.time_ms.is_(None), 1), else_=0), attempts.c.time_ms),
-    )
-    finishers = func.count(attempts.c.time_ms).over(partition_by=attempts.c.day)
-    return select(attempts, case((attempts.c.time_ms.is_not(None), place)).label("place"),
-                  finishers.label("finishers")).subquery()
+    scored_time = case((saved.c.time_ms < MINECRAFT_MAX_TIME_MS, saved.c.time_ms), else_=MINECRAFT_MAX_TIME_MS)
+    place = func.rank().over(partition_by=saved.c.day, order_by=scored_time)
+    players = func.count().over(partition_by=saved.c.day)
+    return select(saved.c.day, saved.c.player_id, scored_time.label("time_ms"), saved.c.match_id,
+                  place.label("place"), players.label("players")).subquery()
 
 
 def with_activity_scores(statement, player_id, day):
     minecraft = minecraft_rankings()
     return (
         statement.add_columns(Result.total_score, minecraft.c.time_ms, Result.placement,
-                              minecraft.c.place, minecraft.c.finishers, minecraft.c.player_id.is_not(None),
+                              minecraft.c.place, minecraft.c.players, minecraft.c.player_id.is_not(None),
                               minecraft.c.match_id)
         .outerjoin(Result, (Result.player_id == player_id) & (Result.day == day))
         .outerjoin(minecraft, (minecraft.c.player_id == player_id) & (minecraft.c.day == day))

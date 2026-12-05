@@ -5,6 +5,7 @@ from uuid import UUID
 import requests
 
 from .minecraft import GAPCHECK_URL, RANKED_API, gapcheck_seeds
+from .scoring import MINECRAFT_MAX_TIME_MS
 
 
 @dataclass(frozen=True)
@@ -18,7 +19,7 @@ class RankedMatch:
 @dataclass(frozen=True)
 class Attempt:
     match_id: int
-    time_ms: int | None
+    time_ms: int
 
 
 def read_match(data):
@@ -62,12 +63,6 @@ def match_detail(match_id, deadline):
     if match.id != match_id:
         raise ValueError("Ranked returned a different match. Try again shortly.")
     return match, data
-
-
-def validate_review_match(match_id, start, end):
-    match, _ = match_detail(match_id, monotonic() + 5)
-    if not match.set_seed_any_percent or not start <= match.timestamp < end:
-        raise ValueError("Choose an Any% set-seed Ranked private-room match from that challenge date.")
 
 
 def day_matches(player_uuid, season, start, end, deadline):
@@ -132,18 +127,23 @@ def first_daily_attempt(player_uuid, start, end, seeds, reviews):
         if matches_seed is None:
             payload = request_json(f"{GAPCHECK_URL}/api/matches/{candidate.id}", deadline, allow_missing=True)
             actual = gapcheck_seeds(payload.get("match"), candidate.id) if payload else None
-            if actual is None:
-                raise ValueError(f"Match #{candidate.id} needs an organizer seed review before fetch can continue.")
-            matches_seed = actual == seeds
+            matches_seed = actual is None or actual == seeds
         if matches_seed:
             match, data = match_detail(candidate.id, deadline)
             if not match.set_seed_any_percent or not start <= match.timestamp < end or player_uuid not in match.players:
                 raise ValueError("Ranked returned conflicting match information. Try again shortly.")
             try:
-                times = [row["time"] for row in data["completions"] if UUID(row["uuid"]).hex == player_uuid]
+                completions = data.get("completions")
+                if completions is None and (
+                    data.get("forfeited") is True or (data.get("result") or {}).get("uuid", "") is None
+                ):
+                    completions = []
+                if not isinstance(completions, list):
+                    raise ValueError()
+                times = [row["time"] for row in completions if UUID(row["uuid"]).hex == player_uuid]
                 if len(times) > 1 or any(type(time) is not int or not 0 < time < 2**31 for time in times):
                     raise ValueError()
             except (KeyError, TypeError, ValueError, AttributeError):
                 raise ValueError("Ranked returned incomplete finish data. Try again shortly.") from None
-            return Attempt(match.id, times[0] if times else None)
-    raise ValueError("No Ranked private-room game with the daily seed was found for this date.")
+            return Attempt(match.id, min(times[0], MINECRAFT_MAX_TIME_MS) if times else MINECRAFT_MAX_TIME_MS)
+    raise ValueError("No eligible Ranked private-room game was found for this date.")

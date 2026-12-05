@@ -36,12 +36,12 @@ from .models import (
     Base, ConnectVerification, Day, Membership, MinecraftAccount, MinecraftAttempt, MinecraftChallenge,
     Player, PlayerAvatar, PlayerFlag, Team, User, migrate_players, migrate_users, write_session,
 )
-from .ranked_games import first_daily_attempt, validate_review_match
+from .ranked_games import first_daily_attempt
 from .scoring import MINECRAFT_MAX_POINTS, dilute, format_distance, round_highlights
 from .seed import seed_demo
 from .store import (
     assign_team, board, import_day, link_minecraft, minecraft_reviews, minecraft_team_times, past_challenges, player_flags,
-    reset_challenge, reveal_board, review_minecraft_match, save_minecraft_seed, team_standings,
+    reset_challenge, reveal_board, save_minecraft_seed, team_standings,
     total_standings, update_linked_identity, wipe_progress,
 )
 
@@ -359,8 +359,10 @@ def create_app(*, fetch_rankings=None, create_challenge=None, schedule_dailies=F
             organizer = session_is_admin(db)
             can_play = can_play_minecraft(viewer)
             minecraft_account = db.get(MinecraftAccount, viewer.geoguessr_user_id) if can_play else None
-            minecraft_attempt = (db.get(MinecraftAttempt, (current_day, minecraft_account.player_id))
-                                 if minecraft_account is not None else None)
+            minecraft_attempt = next((
+                row.score for row in rankings if minecraft_account is not None
+                and row.player.user_id == minecraft_account.player_id and row.score.minecraft_match is not None
+            ), None)
             requested_player = request.args.get("player")
             geo_rankings = [row for row in rankings if row.score.geo_raw is not None]
             selected = next((row for row in geo_rankings if row.player.user_id == requested_player), None)
@@ -443,8 +445,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None, schedule_dailies=F
                 db.add(MinecraftAttempt(
                     day=current_day, player_id=player_id, match_id=attempt.match_id, time_ms=attempt.time_ms,
                 ))
-            flash("Your first Minecraft attempt is saved." if attempt.time_ms is not None
-                  else "Your first Minecraft attempt is saved as Did not finish.")
+            flash("Your first Minecraft attempt is saved.")
         except ValueError as error:
             flash(str(error))
         return redirect(url_for("public", day=day), code=303)
@@ -989,37 +990,6 @@ def create_app(*, fetch_rankings=None, create_challenge=None, schedule_dailies=F
             except ValueError as error:
                 flash(str(error))
         return redirect(url_for("admin", seed_day=day, _anchor="minecraft-seed"), code=303)
-
-    @app.post("/admin/minecraft/match")
-    def review_ranked_match():
-        require_admin()
-        try:
-            try:
-                day = iso_day(request.form.get("day", ""))
-            except ValueError:
-                raise ValueError("Enter a challenge date in YYYY-MM-DD format.") from None
-            match = request.form.get("match_id", "").strip()
-            decision = request.form.get("decision")
-            if not re.fullmatch(r"[0-9]{1,19}", match) or not 0 < int(match) < 2**63:
-                raise ValueError("Enter a valid Ranked match ID.")
-            if decision not in {"daily", "different"}:
-                raise ValueError("Choose whether the game used the daily seed.")
-            with Session(engine) as db:
-                challenge = db.get(MinecraftChallenge, day)
-                if day > today() or challenge is None:
-                    raise ValueError("Choose a published Minecraft challenge date.")
-                revision = challenge.revision
-            match_id = int(match)
-            validate_review_match(match_id, *day_bounds(day))
-            with write_session(engine) as db:
-                challenge = db.get(MinecraftChallenge, day)
-                if challenge is None or challenge.revision != revision:
-                    raise ValueError("The Minecraft seed changed during review. Check the match again.")
-                review_minecraft_match(db, day, match_id, decision == "daily")
-            flash(f"Seed review saved for Ranked match #{match_id}.")
-        except ValueError as error:
-            flash(str(error))
-        return redirect(url_for("admin"), code=303)
 
     @app.post("/admin/teams")
     def create_team():
