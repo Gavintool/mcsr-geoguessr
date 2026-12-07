@@ -24,6 +24,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from .account import (
     AVATAR_REQUEST_LIMIT, AVATAR_SIZE_ERROR, AVATAR_UPLOAD_LIMIT, AVATAR_UPLOAD_LIMIT_MIB,
     AccountView, account_avatar, parse_avatar_upload, parse_avatar_url, parse_display_name, player_avatar,
+    standing_portraits,
 )
 from .daily_service import update_daily
 from .flags import FLAGS, PRONOUN_LIMIT, PRONOUN_PRESETS, parse_preferences
@@ -332,6 +333,16 @@ def create_app(*, fetch_rankings=None, create_challenge=None, schedule_dailies=F
             return True
         return account_is_admin(connected_user(db))
 
+    def board_portraits(db, teams, rankings, totals=(), team_totals=()):
+        player_ids = {player.user_id for _, _, members in teams for player, _ in members}
+        player_ids.update(row.player.user_id for row in rankings)
+        player_ids.update(row.player.user_id for row in totals)
+        for row in team_totals:
+            player_ids.update(row.player_ids)
+        return standing_portraits(
+            db, player_ids, [row.player.user_id for row in rankings if row.score.minecraft_played],
+        )
+
     @app.get("/")
     @app.get("/days/<day>")
     def public(day=None):
@@ -396,6 +407,7 @@ def create_app(*, fetch_rankings=None, create_challenge=None, schedule_dailies=F
                 podium=podium, archived=archived, minecraft_team_totals=minecraft_team_times(teams),
                 team_totals={row.name: row.points for row in team_standings(db, current_day)},
                 viewer=viewer, organizer=organizer, flags_by_player=player_flags(db),
+                portraits=board_portraits(db, teams, rankings),
                 is_today=current_day == board_today,
                 minecraft=db.get(MinecraftChallenge, current_day) if current_day <= board_today else None,
                 can_submit=can_play, minecraft_account=minecraft_account, minecraft_attempt=minecraft_attempt,
@@ -463,9 +475,12 @@ def create_app(*, fetch_rankings=None, create_challenge=None, schedule_dailies=F
         with Session(engine) as db:
             archived = current_day < board_today
             teams, rankings = board(db, current_day, archived=archived)
+            team_totals = team_standings(db, current_day)
+            totals = total_standings(db)
             return render_template(
                 "leaderboards.html", day=current_day, teams=teams, rankings=rankings,
-                team_totals=team_standings(db, current_day), totals=total_standings(db),
+                team_totals=team_totals, totals=totals,
+                portraits=board_portraits(db, teams, rankings, totals, team_totals),
                 has_minecraft=(current_day <= board_today and db.get(MinecraftChallenge, current_day) is not None)
                 or any(row.score.minecraft_played for row in rankings),
                 minecraft_team_totals=minecraft_team_times(teams),

@@ -1,5 +1,5 @@
 {% extends "board_base.html" %}
-{% from "standings.html" import teams_table, player_name, minecraft_standings with context %}
+{% from "standings.html" import teams_table, player_name, standing_roster, minecraft_standings with context %}
 {% block title %}{{ label }}{% endblock %}
 {% block heading %}
   <div class="day-heading">
@@ -31,6 +31,7 @@
           {% for name, points, members in podium %}
             <li class="podium-place podium-place-{{ loop.index }}">
               <strong class="podium-name">{{ name }}</strong>
+              {{ standing_roster(members|map(attribute='0.user_id')) }}
               <span class="podium-points">{{ "{:,}".format(points) }} pts</span>
               <div class="podium-step"><span class="offscreen">Place </span>{{ loop.index }}</div>
             </li>

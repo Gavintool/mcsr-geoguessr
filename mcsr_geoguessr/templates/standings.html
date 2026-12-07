@@ -12,6 +12,39 @@
   {% for flag_id in flags_by_player.get(player.user_id, ()) %}{{ flag_icon(flag_id) }}{% endfor %}
 {% endmacro %}
 
+{% macro standing_portrait(player_id, minecraft=false, labelled=false) %}
+  {% set avatar = portraits.profiles[player_id] %}
+  {% set head = portraits.minecraft_heads.get(player_id) if minecraft else none %}
+  {% set src = head or avatar.get('src') %}
+  <span class="standing-portrait{% if head %} standing-head{% endif %}"
+    {% if labelled %} role="img" aria-label="{{ avatar.alt }}" title="{{ avatar.alt }}"{% else %} aria-hidden="true"{% endif %}>
+    <span aria-hidden="true">{{ avatar.letters }}</span>
+    {% if src %}
+      <img src="{{ src }}" alt="" width="28" height="28" loading="lazy"
+        referrerpolicy="no-referrer" onerror="this.remove()">
+    {% endif %}
+  </span>
+{% endmacro %}
+
+{% macro standing_roster(player_ids, minecraft=false) %}
+  {% set ids = player_ids|list %}
+  {% if ids %}
+    <span class="standing-roster">
+      {% for player_id in ids %}{{ standing_portrait(player_id, minecraft, labelled=true) }}{% endfor %}
+    </span>
+  {% endif %}
+{% endmacro %}
+
+{% macro standing_player(player, team=none, minecraft=false, self_reported=false) %}
+  <span class="standing-player">
+    {{ standing_portrait(player.user_id, minecraft) }}
+    <span>{{ player_name(player) }}
+      {% if team %}<small class="standing-team-label"><span class="offscreen">Team </span>{{ team.name }}</small>{% endif %}
+      {% if self_reported %}<small class="activity-points">Self-reported</small>{% endif %}
+    </span>
+  </span>
+{% endmacro %}
+
 {% macro score_link(player, route_day, points) %}
   <a href="{{ url_for('public', day=route_day, player=player.user_id) }}#locations"
     aria-label="{{ player.display_name }}, {{ points }} points, round breakdown">{{ "{:,}".format(points) }}</a>
@@ -53,10 +86,10 @@
             <td class="place">{{ loop.index }}</td>
             <td>
               <details>
-                <summary>{{ name }}</summary>
+                <summary>{{ name }}{{ standing_roster(members|map(attribute='0.user_id')) }}</summary>
                 <ul class="contributions">
                   {% for player, score in members %}
-                    <li><span>{{ player_name(player) }}</span>
+                    <li>{{ standing_player(player) }}
                       {{ contribution(player, route_day, score) }}
                     </li>
                   {% else %}
@@ -87,15 +120,15 @@
   <section aria-labelledby="rankings-heading">
     <div class="section-head"><h2 id="rankings-heading">{{ heading }}</h2></div>
     <table aria-labelledby="rankings-heading">
-      <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col">Team</th><th scope="col" class="num">Points</th></tr></thead>
+      <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col" class="standing-team-column">Team</th><th scope="col" class="num">Points</th></tr></thead>
       <tbody>
         {% set rank = namespace(place=0) %}
         {% for row in rankings %}
           {% if combined and (loop.first or row.score.points != loop.previtem.score.points) %}{% set rank.place = loop.index %}{% endif %}
           <tr>
             <td class="place">{{ rank.place if combined else row.score.geo_placement }}</td>
-            <td>{{ player_name(row.player) }}</td>
-            <td{% if not row.team %} class="unmapped"{% endif %}>{{ row.team.name if row.team else '—' }}</td>
+            <td>{{ standing_player(row.player, row.team) }}</td>
+            <td class="standing-team-column{% if not row.team %} unmapped{% endif %}">{{ row.team.name if row.team else '—' }}</td>
             <td class="num">{{ contribution(row.player, request.view_args.get('day'), row.score) }}<span class="meter" style="--share: {{ ((row.score.points * 100 / peak)|round(1)) if peak else 0 }}%"></span></td>
           </tr>
         {% else %}
@@ -111,13 +144,13 @@
   <section id="minecraft-standings" aria-labelledby="minecraft-standings-heading">
     <div class="section-head"><h2 id="minecraft-standings-heading">Minecraft times</h2></div>
     <table aria-labelledby="minecraft-standings-heading">
-      <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col">Team</th><th scope="col" class="num">Time</th><th scope="col" class="num">Points</th></tr></thead>
+      <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col" class="standing-team-column">Team</th><th scope="col" class="num">Time</th><th scope="col" class="num">Points</th></tr></thead>
       <tbody>
         {% for row in attempts %}
           <tr>
             <td class="place">{{ row.score.minecraft_place }}</td>
-            <td>{{ player_name(row.player) }}{% if row.score.minecraft_match is none %} <small class="muted">Self-reported</small>{% endif %}</td>
-            <td{% if not row.team %} class="unmapped"{% endif %}>{{ row.team.name if row.team else '—' }}</td>
+            <td>{{ standing_player(row.player, row.team, minecraft=true, self_reported=row.score.minecraft_match is none) }}</td>
+            <td class="standing-team-column{% if not row.team %} unmapped{% endif %}">{{ row.team.name if row.team else '—' }}</td>
             <td class="num">{{ format_time(row.score.minecraft_ms) }}</td>
             <td class="num">{{ "{:,}".format(row.score.minecraft_points) }}</td>
           </tr>
@@ -134,12 +167,12 @@
       <thead><tr><th scope="col">#</th><th scope="col">Team</th><th scope="col" class="num">Players</th><th scope="col" class="num">Total time</th></tr></thead>
       <tbody>
         {% set rank = namespace(place=0) %}
-        {% for name, players, time_ms in minecraft_team_totals %}
+        {% for name, player_ids, time_ms in minecraft_team_totals %}
           {% if loop.first or time_ms != loop.previtem[2] %}{% set rank.place = loop.index %}{% endif %}
           <tr>
             <td class="place">{{ rank.place }}</td>
-            <td>{{ name }}</td>
-            <td class="num">{{ players }}</td>
+            <td>{{ name }}{{ standing_roster(player_ids, minecraft=true) }}</td>
+            <td class="num">{{ player_ids|length }}</td>
             <td class="num">{{ format_time(time_ms) }}</td>
           </tr>
         {% else %}

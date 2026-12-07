@@ -1,5 +1,5 @@
 {% extends "board_base.html" %}
-{% from "standings.html" import teams_table, daily_table, player_name, contribution, minecraft_standings with context %}
+{% from "standings.html" import teams_table, daily_table, standing_player, standing_roster, contribution, minecraft_standings with context %}
 {% block title %}Leaderboards · {{ label }}{% endblock %}
 {% block heading %}
   <div class="day-heading">
@@ -28,7 +28,7 @@
               <td class="place">{{ loop.index }}</td>
               <td>
                 <details>
-                  <summary>{{ row.name }}</summary>
+                  <summary>{{ row.name }}{{ standing_roster(row.player_ids|sort) }}</summary>
                   <table class="score-history" aria-label="{{ row.name }} score history">
                     <thead><tr><th scope="col">Date</th><th scope="col" class="num">Daily</th><th scope="col" class="num">Total</th></tr></thead>
                     <tbody>
@@ -60,7 +60,7 @@
           {% for row in totals %}
             <tr>
               <td class="place">{{ loop.index }}</td>
-              <td>{{ player_name(row.player) }}</td>
+              <td>{{ standing_player(row.player) }}</td>
               <td class="num">
                 <details>
                   <summary aria-label="{{ row.player.display_name }}, {{ row.points }} points, daily scores">{{ "{:,}".format(row.points) }}</summary>

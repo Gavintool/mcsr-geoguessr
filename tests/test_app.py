@@ -59,7 +59,7 @@ def csrf(client, path="/admin"):
 
 def team_points(page, name, points):
     assert re.search(
-        rf'<summary>{re.escape(name)}</summary>.*?</details>\s*</td>\s*<td class="num">{points:,}<',
+        rf'<summary>{re.escape(name)}\s*<.*?</summary>.*?</details>\s*</td>\s*<td class="num">{points:,}<',
         page.get_data(as_text=True), re.S,
     )
 
@@ -196,7 +196,13 @@ def test_minecraft_scheduling_times_combined_standings_and_archive(setup_app, mi
         standings = guest.get(path)
         assert standings.status_code == 200
         assert b'id="minecraft-standings"' in standings.data
-        assert re.search(rb'>Red</td>\s*<td class="num">3</td>\s*<td class="num">40:00\.000</td>', standings.data)
+        team_times = standings.data.split(b'<h2 id="minecraft-team-times-heading">')[1].split(b"</table>")[0]
+        assert re.search(rb'<td>Red\s*<.*?</td>\s*<td class="num">3</td>\s*<td class="num">40:00\.000</td>',
+                         team_times, re.S)
+        assert team_times.count(b"https://mc-heads.net/avatar/") == 3
+        assert f'src="https://mc-heads.net/avatar/{uuid}/64"'.encode() in team_times
+        individual_times = standings.data.split(b'<h2 id="minecraft-standings-heading">')[1].split(b"</table>")[0]
+        assert individual_times.count(b"https://mc-heads.net/avatar/") == 3
 
     minecraft_clock.current += timedelta(days=1)
     archive = guest.get("/archive").data
@@ -292,7 +298,7 @@ def test_demo_public_and_empty_day(setup_app, monkeypatch):
     assert "exampletoken" not in page
     team_points(client.get("/"), "Red", 2481)
     assert '<table aria-labelledby="rankings-heading">' not in page
-    assert '<td class="unmapped">—</td>' in client.get("/leaderboards").get_data(as_text=True)
+    assert '<td class="standing-team-column unmapped">—</td>' in client.get("/leaderboards").get_data(as_text=True)
     empty = client.get("/days/2000-01-01").get_data(as_text=True)
     assert "The podium will appear when a team posts a result." in empty
     assert "No scores yet." in empty
@@ -938,6 +944,13 @@ def test_team_totals_and_archive_preserve_dated_assignments(reset_day_app):
     assert b'<td class="num total-points">1,235</td>' in archived_board.data
 
     standings = guest.get("/leaderboards").data
+    red_roster = re.search(rb"<summary>Red(.*?)</summary>", standings, re.S)[1]
+    blue_roster = re.search(rb"<summary>Blue(.*?)</summary>", standings, re.S)[1]
+    assert red_roster.count(b'aria-label="Runner"') == 1
+    assert b'aria-label="Newcomer"' not in red_roster
+    assert b'aria-label="Runner"' in blue_roster and b'aria-label="Newcomer"' not in blue_roster
+    daily_blue = re.search(rb"<summary>Blue(.*?)</summary>", standings.split(b'id="daily-standings"')[1], re.S)[1]
+    assert b'aria-label="Newcomer"' in daily_blue
     red = re.search(rb'<table class="score-history" aria-label="Red score history">(.*?)</table>', standings, re.S)[1]
     assert f'href="/days/{yesterday}#teams-heading"'.encode() in red
     assert re.search(rb'<td class="num">1,234</td>\s*<td class="num">1,235</td>', red)
@@ -945,7 +958,7 @@ def test_team_totals_and_archive_preserve_dated_assignments(reset_day_app):
     assert b'aria-label="Blue score history"' not in dated
     assert b'<td class="num total-points">1,235</td>' in dated
     older_scores = guest.get(f"/days/{older}/leaderboards").data
-    assert re.search(rb'Newcomer\s*</td>\s*<td class="unmapped">', older_scores)
+    assert re.search(rb'Newcomer\s*</span>\s*</span>\s*</td>\s*<td class="standing-team-column unmapped">', older_scores)
 
     archive = guest.get(f"/archive?month={older.isoformat()[:7]}").data
     assert b"Older challenge" in archive and b"Race" not in archive
@@ -1281,7 +1294,7 @@ def test_leaderboards_contributions_and_map_empty_states(spoilers):
         assert b"round-pins" not in page.data and b"-79.65432" not in page.data
         assert f'/days/{historical}?player=runner#locations'.encode() in page.data
     board_page = guest.get(f"/days/{historical}")
-    details = re.search(rb"<summary>Red</summary>(.*?)</details>", board_page.data, re.S)[1]
+    details = re.search(rb"<summary>Red\s*<.*?</summary>(.*?)</details>", board_page.data, re.S)[1]
     assert all(value in details for value in (b"Runner", b"500</a>", b"Other", b"91</a>"))
     empty = runner.get(f"/days/{empty_map}?player=runner")
     assert b"no official locations" in empty.data
@@ -1460,9 +1473,9 @@ def test_custom_display_name_survives_import_and_reconnect(spoilers, profiles):
     for name in ("   ", "x" * 41, "Bad\u200bName", "organizer", "Admin"):
         assert save(name).status_code == 400
     board = guest.get("/").data
-    assert re.search(rb"<li>\s*<span>\s*Daily Runner", board)
+    assert re.search(rb"<li>\s*<span class=\"standing-player\">.*?<span>\s*Daily Runner", board, re.S)
     assert re.search(rb'<dd class="highlight-detail">\s*Daily Runner', board)
-    assert re.search(rb"<td>\s*Daily Runner", guest.get("/leaderboards").data)
+    assert b'aria-label="Daily Runner" title="Daily Runner"' in guest.get("/leaderboards").data
 
     rankings = parse_rankings([
         {"userId": "runner", "playerName": "Imported Runner", "totalScore": 5009},
@@ -1524,6 +1537,10 @@ def test_custom_avatar_upload_url_and_clear(spoilers, profiles):
     path = f"/avatars/runner?v={version}"
     assert path.encode() in runner.get("/").data
     assert path.encode() in runner.get("/profile").data
+    for route in ("/", "/leaderboards", f"/days/{historical}/leaderboards"):
+        standings = guest.get(route).data
+        assert re.search(rb'aria-label="Daily Runner"[^>]*>\s*<span aria-hidden="true">DR</span>\s*'
+                         + rb'<img src="' + re.escape(path.encode()) + rb'"', standings)
     image = guest.get(path)
     assert image.data == stored_bytes and image.mimetype == "image/png"
     with Image.open(BytesIO(image.data)) as stored:
@@ -1565,6 +1582,7 @@ def test_custom_avatar_upload_url_and_clear(spoilers, profiles):
     assert f'src="{avatar_url}"'.encode() in runner.get("/").data
     assert save(clear_avatar="1", custom_avatar_url=avatar_url).status_code == 303
     assert f'src="{imported_pin}"'.encode() in runner.get("/").data
+    assert f'src="{imported_pin}"'.encode() in guest.get("/leaderboards").data
     with write_session(engine) as db:
         db.get(Player, "runner").avatar_url = None
     assert save(avatar_upload=(BytesIO(png), "avatar.png")).status_code == 303

@@ -6,8 +6,10 @@ from urllib.parse import urlsplit
 
 from flask import url_for
 from PIL import Image, ImageOps
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from .models import Player
+from .models import MinecraftAccount, Player, PlayerAvatar
 
 
 DISPLAY_NAME_LIMIT = 40
@@ -22,6 +24,7 @@ class ImageAvatar(TypedDict):
     kind: Literal["image"]
     src: str
     alt: str
+    letters: str
 
 
 class MonogramAvatar(TypedDict):
@@ -31,6 +34,12 @@ class MonogramAvatar(TypedDict):
 
 
 Avatar = ImageAvatar | MonogramAvatar
+
+
+@dataclass(frozen=True)
+class StandingPortraits:
+    profiles: dict[str, Avatar]
+    minecraft_heads: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -44,8 +53,6 @@ class AccountView:
 
 
 def account_avatar(name: str, url: str | None = None) -> Avatar:
-    if url:
-        return {"kind": "image", "src": url, "alt": name}
     initials = []
     for word in name.split():
         initial = next((char for char in word if char.isalpha()), "")
@@ -53,7 +60,10 @@ def account_avatar(name: str, url: str | None = None) -> Avatar:
             initials.append(initial.upper())
         if len(initials) == 2:
             break
-    return {"kind": "monogram", "letters": "".join(initials)[:2] or "?", "alt": name}
+    letters = "".join(initials)[:2] or "?"
+    if url:
+        return {"kind": "image", "src": url, "alt": name, "letters": letters}
+    return {"kind": "monogram", "letters": letters, "alt": name}
 
 
 def parse_display_name(value: str) -> str:
@@ -108,3 +118,19 @@ def parse_avatar_upload(image: bytes) -> tuple[bytes, str]:
 def player_avatar(player: Player, upload_hash: str | None = None) -> Avatar:
     upload_url = url_for("avatar_image", user_id=player.user_id, v=upload_hash) if upload_hash else None
     return account_avatar(player.display_name, upload_url or player.custom_avatar_url or player.avatar_url)
+
+
+def standing_portraits(
+    db: Session, player_ids: set[str], minecraft_ids: list[str],
+) -> StandingPortraits:
+    profiles = db.execute(
+        select(Player, PlayerAvatar.content_hash).outerjoin(PlayerAvatar)
+        .where(Player.user_id.in_(player_ids))
+    )
+    accounts = db.execute(
+        select(MinecraftAccount.player_id, MinecraftAccount.uuid).where(MinecraftAccount.player_id.in_(minecraft_ids))
+    ) if minecraft_ids else ()
+    return StandingPortraits(
+        profiles={player.user_id: player_avatar(player, upload_hash) for player, upload_hash in profiles},
+        minecraft_heads={player_id: f"https://mc-heads.net/avatar/{uuid}/64" for player_id, uuid in accounts},
+    )

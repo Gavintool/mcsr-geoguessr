@@ -37,7 +37,7 @@
       <label for="{{ prefix }}avatar-upload">Upload an image</label>
       <input id="{{ prefix }}avatar-upload" type="file" name="avatar_upload"
         accept="image/jpeg,image/png,image/webp" aria-describedby="{{ prefix }}avatar-upload-note">
-      <p id="{{ prefix }}avatar-upload-note" class="note">JPEG, PNG or WebP up to {{ avatar_upload_limit_mib }} MiB.</p>
+      <p id="{{ prefix }}avatar-upload-note" class="note">Your picture appears in public standings. JPEG, PNG or WebP up to {{ avatar_upload_limit_mib }} MiB.</p>
       <label for="{{ prefix }}custom-avatar-url">Image URL</label>
       <input id="{{ prefix }}custom-avatar-url" type="url" name="custom_avatar_url" maxlength="2048"
         value="{{ submitted.avatar_url if submitted is not none else '' }}"

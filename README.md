@@ -18,11 +18,13 @@ Open [Today](http://localhost:5000/) or use `/days/YYYY-MM-DD` for a particular 
 
 ## Read the results
 
-- **Daily board** ranks teams by combined daily score and shows each team’s running total beside it. Expand a team in **Team rankings** to see each member’s contribution.
+- **Daily board** ranks teams by combined daily score and shows each team’s running total beside it. Player portraits sit beneath the team names on the podium and in **Team rankings**. Expand a team to see each member’s contribution.
 - **Best score** shows the highest raw individual GeoGuessr total. **Best guess** shows the closest recorded guess to an official location. **Hardest round** shows the round with the lowest average raw score and the number of scores included.
 - **Archive** groups saved GeoGuessr challenges and Minecraft seeds by month and counts each player once per day. Select a month to narrow the list. Open a challenge for its saved board or choose **View** in the **Scores** column for its daily standings.
-- **Minecraft times** appears below the seed on the daily board and on Leaderboards. It ranks each player's saved attempt by scored time. **Minecraft team times** shows each team's total scored time and player count for the selected day, ordered by lowest total time.
-- **Leaderboards** shows combined daily team and individual points, cumulative team standings, and all-time individual standings. Expand a team under **Total team** to see daily points and running subtotals. On dated boards, team totals run through the selected date. Open a GeoGuessr score for its round breakdown.
+- **Minecraft times** appears below the seed on the daily board and on Leaderboards. It ranks each player's saved attempt by scored time. **Minecraft team times** shows the players whose times went into each team's total for the selected day, ordered by lowest total time. Both tables show Minecraft skin heads for linked accounts and profile portraits for other players.
+- **Leaderboards** shows combined daily team and individual points, cumulative team standings, and all-time individual standings. **Total team** shows each player who contributed to the team through the selected date. Expand a team to see daily points and running subtotals. Open a GeoGuessr score for its round breakdown.
+
+On narrow screens, daily individual and Minecraft time tables put the team name beneath the player’s name.
 
 Complete the day's GeoGuessr challenge while using the GeoGuessr profile connected to this site. Once your result appears on the board, you can see Best Guess, Hardest Round, the round breakdowns, and any map pins GeoGuessr supplies. This also applies to organizers.
 
@@ -36,7 +38,7 @@ New players enter the organizer’s review queue. The request-access page shows 
 
 The organizer connects with the configured GeoGuessr account. The default user ID is `64804d254d58427977b51bf1`. Once verified, open **Organizer** in the top navigation or visit `/admin`. In **Settings**, an admin can grant or remove admin access for other connected accounts. The configured organizer cannot be removed. Denying challenge access also removes admin access. If `ADMIN_KEY` is configured, expand **Emergency organizer login** on `/admin`. HTTP clients can also use `X-Admin-Key` or `Authorization: Bearer …` with that key. [Default organizer’s GeoGuessr profile](https://www.geoguessr.com/user/64804d254d58427977b51bf1)
 
-Approved players and organizers can choose **Play GeoGuessr** to open the challenge in a new tab. Connected players can open their avatar menu or visit `/profile` to change their display name, photo, pronouns, and flags. Pronouns and flags appear alongside player names in standings and team contributions.
+Approved players and organizers can choose **Play GeoGuessr** to open the challenge in a new tab. Connected players can open their avatar menu or visit `/profile` to change their display name, photo, pronouns, and flags. Photos, pronouns, and flags appear in public standings. When a portrait is missing or fails to load, the standings show initials.
 
 The connect, access status, profile, and organizer pages share the board's top navigation and account menu.
 

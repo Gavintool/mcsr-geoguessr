@@ -113,10 +113,10 @@ def past_challenges(db, today):
         .order_by(Day.date.desc())
     ).all()
     leaders = {}
-    for (day, team_id, name), points in team_scores(db, before=today).items():
-        candidate = (-points, name.casefold(), team_id)
+    for (day, team_id, name), score in team_scores(db, before=today).items():
+        candidate = (-score.points, name.casefold(), team_id)
         if day not in leaders or candidate < leaders[day][0]:
-            leaders[day] = (candidate, (name, points))
+            leaders[day] = (candidate, (name, score.points))
     return [ArchivedChallenge(*row, leaders[row.date][1] if row.date in leaders else None)
             for row in challenges]
 
@@ -231,6 +231,13 @@ class TeamStanding:
     name: str
     points: int = 0
     days: list[tuple[date, int, int]] = field(default_factory=list)
+    player_ids: set[str] = field(default_factory=set)
+
+
+@dataclass
+class TeamDayScore:
+    points: int = 0
+    player_ids: list[str] = field(default_factory=list)
 
 
 def player_flags(db):
@@ -346,16 +353,18 @@ def board(db, day, *, archived):
 def minecraft_team_times(teams):
     totals = []
     for name, _, members in teams:
-        times = [score.minecraft_ms for _, score in members if score.minecraft_ms is not None]
-        if times:
-            totals.append((name, len(times), sum(times)))
+        attempts = [(player.user_id, score.minecraft_ms) for player, score in members
+                    if score.minecraft_played]
+        if attempts:
+            player_ids, times = zip(*attempts)
+            totals.append((name, player_ids, sum(times)))
     return sorted(totals, key=lambda row: (row[2], row[0].casefold()))
 
 
 def team_scores(db, *, before=None, through=None):
     players = scored_players()
     statement = with_activity_scores(
-        select(players.c.day, Team.id, Team.name).select_from(players), players.c.player_id, players.c.day,
+        select(players.c.day, Team.id, Team.name, players.c.player_id), players.c.player_id, players.c.day,
     )
     statement = with_team_on(statement, players.c.player_id, players.c.day).where(Team.id.is_not(None))
     if before is not None:
@@ -363,18 +372,20 @@ def team_scores(db, *, before=None, through=None):
     if through is not None:
         statement = statement.where(players.c.day <= through)
     scores = {}
-    for day, team_id, name, *values in db.execute(statement.order_by(players.c.day)):
-        key = (day, team_id, name)
-        scores[key] = scores.get(key, 0) + DailyScore(*values).points
+    for day, team_id, name, player_id, *values in db.execute(statement.order_by(players.c.day)):
+        score = scores.setdefault((day, team_id, name), TeamDayScore())
+        score.points += DailyScore(*values).points
+        score.player_ids.append(player_id)
     return scores
 
 
 def team_standings(db, through):
     standings = {}
-    for (day, team_id, name), points in team_scores(db, through=through).items():
+    for (day, team_id, name), score in team_scores(db, through=through).items():
         standing = standings.setdefault(team_id, TeamStanding(name))
-        standing.points += points
-        standing.days.append((day, points, standing.points))
+        standing.points += score.points
+        standing.days.append((day, score.points, standing.points))
+        standing.player_ids.update(score.player_ids)
     return sorted(standings.values(), key=lambda row: (-row.points, row.name.casefold()))
 
 
