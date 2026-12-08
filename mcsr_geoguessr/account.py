@@ -115,9 +115,16 @@ def parse_avatar_upload(image: bytes) -> tuple[bytes, str]:
         raise ValueError("Upload a valid JPEG, PNG, or WebP image.") from None
 
 
-def player_avatar(player: Player, upload_hash: str | None = None) -> Avatar:
-    upload_url = url_for("avatar_image", user_id=player.user_id, v=upload_hash) if upload_hash else None
-    return account_avatar(player.display_name, upload_url or player.custom_avatar_url or player.avatar_url)
+def player_avatar(
+    player: Player, upload_hash: str | None = None, *, public_standings: bool = False,
+) -> Avatar:
+    if upload_hash:
+        image_url = url_for("avatar_image", user_id=player.user_id, v=upload_hash)
+    elif player.custom_avatar_url:
+        image_url = None if public_standings else player.custom_avatar_url
+    else:
+        image_url = player.avatar_url
+    return account_avatar(player.display_name, image_url)
 
 
 def standing_portraits(
@@ -131,6 +138,9 @@ def standing_portraits(
         select(MinecraftAccount.player_id, MinecraftAccount.uuid).where(MinecraftAccount.player_id.in_(minecraft_ids))
     ) if minecraft_ids else ()
     return StandingPortraits(
-        profiles={player.user_id: player_avatar(player, upload_hash) for player, upload_hash in profiles},
+        profiles={
+            player.user_id: player_avatar(player, upload_hash, public_standings=True)
+            for player, upload_hash in profiles
+        },
         minecraft_heads={player_id: f"https://mc-heads.net/avatar/{uuid}/64" for player_id, uuid in accounts},
     )

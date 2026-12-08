@@ -38,7 +38,7 @@ New players enter the organizer’s review queue. The request-access page shows 
 
 The organizer connects with the configured GeoGuessr account. The default user ID is `64804d254d58427977b51bf1`. Once verified, open **Organizer** in the top navigation or visit `/admin`. In **Settings**, an admin can grant or remove admin access for other connected accounts. The configured organizer cannot be removed. Denying challenge access also removes admin access. If `ADMIN_KEY` is configured, expand **Emergency organizer login** on `/admin`. HTTP clients can also use `X-Admin-Key` or `Authorization: Bearer …` with that key. [Default organizer’s GeoGuessr profile](https://www.geoguessr.com/user/64804d254d58427977b51bf1)
 
-Approved players and organizers can choose **Play GeoGuessr** to open the challenge in a new tab. Connected players can open their avatar menu or visit `/profile` to change their display name, photo, pronouns, and flags. Photos, pronouns, and flags appear in public standings. When a portrait is missing or fails to load, the standings show initials.
+Approved players and organizers can choose **Play GeoGuessr** to open the challenge in a new tab. Connected players can open their avatar menu or visit `/profile` to change their display name, photo, pronouns, and flags. Uploaded photos, pronouns, and flags appear in public standings. Custom image links appear in your own account menu, not in public standings. Upload a photo to show it publicly; players with only a custom image link show initials instead. Missing or failed portraits also fall back to initials.
 
 The connect, access status, profile, and organizer pages share the board's top navigation and account menu.
 

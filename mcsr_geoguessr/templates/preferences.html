@@ -42,7 +42,7 @@
       <input id="{{ prefix }}custom-avatar-url" type="url" name="custom_avatar_url" maxlength="2048"
         value="{{ submitted.avatar_url if submitted is not none else '' }}"
         placeholder="https://" aria-describedby="{{ prefix }}avatar-url-note">
-      <p id="{{ prefix }}avatar-url-note" class="note">Leave blank to keep your current picture.</p>
+      <p id="{{ prefix }}avatar-url-note" class="note">Image links are only shown in your account. Upload a picture to show it publicly. Leave blank to keep your current picture.</p>
       <label class="check clear-picture">
         <input type="checkbox" name="clear_avatar" value="1"{% if submitted and submitted.clear_avatar %} checked{% endif %}>
         Remove custom picture

@@ -218,6 +218,37 @@ def test_minecraft_scheduling_times_combined_standings_and_archive(setup_app, mi
     assert board_path.encode() not in guest.get("/archive").data
 
 
+def test_public_standings_never_render_player_supplied_avatar_urls(setup_app):
+    app = create_app()
+    guest = app.test_client()
+    day = date.fromisoformat(DATE)
+    custom_url = "https://example.org/custom-portrait.png"
+    provider_url = "https://cdn.geoguessr.com/pins/provider.png"
+    with write_session(app.extensions["scoreboard_db"]) as db:
+        import_day(db, day, parse_challenge(LINK), parse_rankings([
+            {"userId": "linked", "playerName": "Linked Portrait", "totalScore": 20000},
+            {"userId": "uploaded", "playerName": "Uploaded Portrait", "totalScore": 15000},
+            {"userId": "provider", "playerName": "Provider Portrait", "totalScore": 10000},
+        ]))
+        db.add(Team(id=1, name="Red", name_key="red"))
+        db.get(Player, "linked").custom_avatar_url = custom_url
+        db.get(Player, "uploaded").custom_avatar_url = custom_url
+        db.get(Player, "provider").avatar_url = provider_url
+        db.flush()
+        db.add_all([Membership(player_id=player_id, team_id=1)
+                    for player_id in ("linked", "uploaded", "provider")])
+        db.add(PlayerAvatar(player_id="uploaded", mime_type="image/png", image_data=b"stored",
+                            content_hash="a" * 64))
+
+    for path in (f"/days/{DATE}", f"/days/{DATE}/leaderboards"):
+        response = guest.get(path)
+        assert response.status_code == 200
+        assert custom_url.encode() not in response.data
+        assert b'<span aria-hidden="true">LP</span>' in response.data
+        assert f'src="/avatars/uploaded?v={"a" * 64}"'.encode() in response.data
+        assert f'src="{provider_url}"'.encode() in response.data
+
+
 def test_minecraft_auto_seed_is_saved_once_and_manual_seed_takes_precedence(setup_app, minecraft_clock, monkeypatch):
     monkeypatch.setenv("MCSR_AUTO_SEED", "true")
     lookup = Mock(return_value=(123, {"overworld": 55, "nether": 6, "end": 55, "rng": 55}))
